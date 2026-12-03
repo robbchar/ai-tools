@@ -15,9 +15,13 @@ ai-tools/
     │   ├── sleuth.md
     │   └── test-runner.md
     ├── hooks/
-    │   └── PreToolsUse/
-    │       ├── smart_approver.py
-    │       └── test_smart_approver.py
+    │   ├── PreToolsUse/
+    │   │   ├── smart_approver.py
+    │   │   └── test_smart_approver.py
+    │   └── compaction/
+    │       ├── postcompact_reminder.md
+    │       ├── precompact_summary_instructions.md
+    │       └── test_compaction_contract.py
     ├── mods/
     │   ├── seasonal-theme/
     │   └── term-here/
@@ -59,7 +63,7 @@ Subagent definitions that Claude hands work to; you don't call them yourself. In
 
 ### Hooks
 
-Claude Code supports lifecycle hooks that run before and after tool use. These live in `.claude/settings.json` and are invoked with JSON on stdin.
+Claude Code supports lifecycle hooks that run at set points in a session, such as before a tool runs or around a compaction. These live in `.claude/settings.json` and are invoked with JSON on stdin.
 
 See the [Claude Code hooks documentation](https://docs.anthropic.com/en/docs/claude-code/hooks) for the full hook API.
 
@@ -108,6 +112,60 @@ Add to your `~/.claude/settings.json`:
 
 ```bash
 SMART_APPROVER_VERBOSE=1 claude
+```
+
+---
+
+#### Compaction
+
+A pair of hooks that keep what matters when a compaction replaces the conversation with a summary.
+
+---
+
+##### `precompact_summary_instructions.md`
+
+A PreCompact hook. Claude Code uses its output as instructions for the summary. It asks the summary to:
+
+- quote the user's approvals, rulings and don'ts, marking each approval used or pending
+- keep pending work, running background tasks, unanswered questions and identifiers exact
+- list under "Not yet in memory" what a later session would need that wasn't saved and isn't in the repo or git history
+
+##### `postcompact_reminder.md`
+
+A SessionStart hook with the `compact` matcher. Claude Code adds its output to Claude's context after the compaction. It tells Claude to save the "Not yet in memory" list to the work's memory topic file, and to act on a summarized approval only if it's quoted with a condition that still holds. It's a SessionStart hook because the output of the PostCompact hook doesn't reach Claude.
+
+The reminder reads the heading the summary instructions create. `test_compaction_contract.py` checks that the two still match and that each file stays under the 10,000-character cap on hook output.
+
+**Install:**
+
+Add to your `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat /path/to/ai-tools/claude/hooks/compaction/precompact_summary_instructions.md"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat /path/to/ai-tools/claude/hooks/compaction/postcompact_reminder.md"
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
 ---
