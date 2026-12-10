@@ -99,7 +99,7 @@ describe('modes and motion', () => {
   test('every themed part has a dark color', () => {
     const dark = darkBlock(draw(30))
 
-    for (const cls of ['.ground', '.snow', '.glass', '.board', '.tree', '.roof']) {
+    for (const cls of ['.ground', '.snow', '.glass', '.board', '.tree', '.roof', '.tier-shade']) {
       expect(dark).toContain(cls)
     }
   })
@@ -177,6 +177,7 @@ describe('moving snow', () => {
 
     expect(snowRule.split(',')).toContain('.blow')
     expect(snowRule.split(',')).toContain('.slide')
+    expect(snowRule.split(',')).toContain('.edge-snow')
   })
 })
 
