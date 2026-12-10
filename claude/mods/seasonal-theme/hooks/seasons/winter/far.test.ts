@@ -14,6 +14,7 @@ const view = (percent: number): PileView => ({
   fromFill: fillFor(percent),
   transition: 'none',
   time: 42,
+  fullWindow: null,
 })
 const mean = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0) / list.length
 const sinks = (svg: string) => [...svg.matchAll(/data-sink="([\d.]+)"/g)].map(match => Number(match[1]))

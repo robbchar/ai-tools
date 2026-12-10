@@ -20,5 +20,12 @@ export const frame = (view: PileView, parts: Parts, body: string): string => {
 }
 
 // What a reader who can't see the scene is told.
-export const altFor = (describe: (level: Level) => string, view: PileView): string =>
-  view.percent === null ? describe(view.level) : `${describe(view.level)} ${view.percent}% of the context window is used.`
+export const altFor = (describe: (level: Level) => string, view: PileView): string => {
+  if (view.percent === null) {
+    return describe(view.level)
+  }
+
+  return view.fullWindow === null
+    ? `${describe(view.level)} ${view.percent}% of the context window is used.`
+    : `${describe(view.level)} ${view.percent}% of the way to auto-compact; ${view.fullWindow.percent ?? 0}% of the context window is used.`
+}

@@ -52,30 +52,42 @@ const pick = (overrides: Partial<ScenePick> = {}): ScenePick => ({
 
 describe('describeScene', () => {
   test('the scene by date and the live context', () => {
-    expect(describeScene(pick(), { live: 34.4, preview: null })).toBe('Scene: fall, by date.\nContext: 34% (live), a small pile.')
+    expect(describeScene(pick(), { live: 34.4, preview: null, compactShare: null })).toBe('Scene: fall, by date.\nContext: 34% (live), a small pile.')
   })
 
   test('a pinned scene says so', () => {
-    expect(describeScene(pick({ isPinned: true }), { live: 60, preview: null })).toBe(
+    expect(describeScene(pick({ isPinned: true }), { live: 60, preview: null, compactShare: null })).toBe(
       'Scene: fall, pinned in settings.\nContext: 60% (live), a respectable pile.',
     )
   })
 
   test('a stand-in names the scene it stands in for', () => {
-    expect(describeScene(pick({ wanted: 'winter' }), { live: null, preview: null })).toBe(
+    expect(describeScene(pick({ wanted: 'winter' }), { live: null, preview: null, compactShare: null })).toBe(
       'Scene: fall, standing in for winter (by date), which has no scene yet.\nContext: no reading yet.',
     )
   })
 
   test('previews say what they stand over, and how to end them', () => {
-    expect(describeScene(pick({ id: 'winter', isPreview: true }), { live: 30, preview: 95 })).toBe(
+    expect(describeScene(pick({ id: 'winter', isPreview: true }), { live: 30, preview: 95, compactShare: null })).toBe(
       'Scene: winter (preview). Otherwise fall, by date.\nContext: 95% (preview; live is 30%), wrap-up (time to compact).\n/scene off ends the preview.',
     )
   })
 
   test('a percent preview alone still says how to end it', () => {
-    expect(describeScene(pick(), { live: null, preview: 80 })).toBe(
+    expect(describeScene(pick(), { live: null, preview: 80, compactShare: null })).toBe(
       'Scene: fall, by date.\nContext: 80% (preview; no live reading yet), a big pile (warm warning).\n/scene off ends the preview.',
+    )
+  })
+
+  test('measuring to auto-compact, it gives both numbers', () => {
+    expect(describeScene(pick(), { live: 51.4, preview: null, compactShare: 0.4 })).toBe(
+      'Scene: fall, by date.\nContext: 51% to compact, 21% of the window (live), a respectable pile.',
+    )
+  })
+
+  test('a preview to auto-compact gives both numbers for the preview', () => {
+    expect(describeScene(pick(), { live: 51, preview: 80, compactShare: 0.4 })).toBe(
+      'Scene: fall, by date.\nContext: 80% to compact, 32% of the window (preview; live is 51%), a big pile (warm warning).\n/scene off ends the preview.',
     )
   })
 })
