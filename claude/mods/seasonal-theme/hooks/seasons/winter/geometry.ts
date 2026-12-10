@@ -28,4 +28,8 @@ export const roofSnowAt = (fill: number): number => r(3 + used(fill) * 0.24)
 
 export const capFractionAt = (fill: number): number => Math.round((0.14 + (used(fill) / 100) * 0.42) * 1000) / 1000
 
+// How deep snow lies along the tree's tier edges, as a share of each tier's half-width;
+// it piles up faster as the window nears full.
+export const edgeSnowAt = (fill: number): number => Math.round((0.025 + 0.175 * (used(fill) / 100) ** 1.5) * 1000) / 1000
+
 export const signSnowAt = (fill: number): number => r(2 + used(fill) * 0.3)
