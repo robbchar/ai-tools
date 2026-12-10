@@ -13,6 +13,7 @@ const view = (percent: number, transition: Transition, fromPercent: number): Pil
   fromFill: fillFor(fromPercent),
   transition,
   time: 0,
+  fullWindow: null,
 })
 const draw = (percent: number, transition: Transition = 'none', fromPercent = percent) =>
   treeMarkup(view(percent, transition, fromPercent), { css: [], dark: [] })
