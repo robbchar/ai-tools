@@ -14,10 +14,14 @@ export type PileView = {
   transition: Transition
   // When this view was written, in ms: varies the drift and keeps the turkey's visits on the clock.
   time: number
+  // Set when the gauge measures to a smaller auto-compact window: the whole window's percent, for
+  // the sign's small line. Null when the gauge measures the whole window.
+  fullWindow: { percent: number | null } | null
 }
 
-// Context fill as last measured, and a /scene preview that stands in for it.
-export type Reading = { live: number | null; preview: number | null }
+// Context fill as last measured, and a /scene preview that stands in for it, both in percent of
+// the gauge's window: the auto-compact window, that window's share of the whole when smaller, else the whole.
+export type Reading = { live: number | null; preview: number | null; compactShare: number | null }
 
 // A scene /scene previews in place of the one the date or the settings pick.
 export type SceneChoice = { preview: string | null }

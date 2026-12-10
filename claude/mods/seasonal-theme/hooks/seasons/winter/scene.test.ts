@@ -15,6 +15,7 @@ const view = (percent: number | null, transition: Transition = 'none', fromPerce
   fromFill: fillFor(fromPercent),
   transition,
   time: 42,
+  fullWindow: null,
 })
 const draw = (percent: number | null, transition: Transition = 'none', fromPercent?: number) =>
   renderWinter(view(percent, transition, fromPercent), 0)
@@ -63,6 +64,14 @@ describe('the layout', () => {
   })
 })
 
+// The board's bottom edge, and the baseline of a line of text on it.
+const boardBottom = (svg: string) => {
+  const [, y = 'NaN', height = 'NaN'] = svg.match(/<rect class="board" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/) ?? []
+
+  return Number(y) + Number(height)
+}
+const baseline = (svg: string, text: string) => Number(svg.match(new RegExp(`<text [^>]*y="([\\d.]+)"[^>]*>${text}</text>`))?.[1])
+
 describe('the sign', () => {
   test('shows the exact percent', () => {
     expect(renderWinter({ ...view(42), percent: 42 }, 0)).toMatch(/<text class="numerals"[^>]*>42%<\/text>/)
@@ -70,6 +79,20 @@ describe('the sign', () => {
 
   test('shows a dash before there is any reading', () => {
     expect(draw(null)).toMatch(/<text class="numerals"[^>]*>—<\/text>/)
+  })
+
+  test('measuring to auto-compact: that percent big, the whole window small under the caption, all on the board', () => {
+    const svg = renderWinter({ ...view(51), fullWindow: { percent: 20 } }, 0)
+    expect(svg).toMatch(/<text class="numerals"[^>]*>51%<\/text>/)
+    expect(svg).toMatch(/<text class="caption"[^>]*>TO COMPACT<\/text>/)
+    expect(baseline(svg, '20% of window')).toBeGreaterThan(baseline(svg, 'TO COMPACT'))
+    expect(baseline(svg, '20% of window')).toBeLessThan(boardBottom(svg) - 2)
+  })
+
+  test('measuring the whole window: CONTEXT and no small line', () => {
+    const svg = draw(42)
+    expect(svg).toMatch(/<text class="caption"[^>]*>CONTEXT<\/text>/)
+    expect(svg).not.toContain('of window')
   })
 })
 

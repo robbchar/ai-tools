@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
-import type { SessionInfo, ThemeSetArgs } from 'claude-code'
+import type { SessionContextBreakdown, SessionInfo, ThemeSetArgs } from 'claude-code'
 
 const PLUGIN = 'seasonal-theme'
 const BACKDROP = { scene: 'fall', plugin: PLUGIN, glass: false } as const
@@ -18,6 +18,23 @@ const reading = (percent: number | undefined) => ({
   changed: ['context' as const],
 })
 
+// What /context would say of a session whose auto-compact window is this many tokens.
+const breakdownOf = (rawMaxTokens: number): SessionContextBreakdown => ({
+  categories: [],
+  totalTokens: 0,
+  maxTokens: rawMaxTokens,
+  rawMaxTokens,
+  autocompactSource: 'settings',
+  percentage: 0,
+  gridRows: [],
+  model: 'm',
+  memoryFiles: [],
+  mcpTools: [],
+  agents: [],
+  isAutoCompactEnabled: true,
+  apiUsage: null,
+})
+
 type On = Parameters<TestBody>[1]
 
 // Stands in for the engine beneath the plugin.
@@ -27,13 +44,18 @@ const engine = (
     platform = 'wsl',
     date = new Date(2026, 10, 25, 12),
     now = () => date.getTime(),
-  }: { platform?: SessionInfo['platform']; date?: Date; now?: () => number } = {},
+    compactWindow,
+  }: { platform?: SessionInfo['platform']; date?: Date; now?: () => number; compactWindow?: number } = {},
 ) => {
   const looks: ThemeSetArgs[] = []
   const statuses: (string | undefined)[] = []
   on('clock.now', () => ({ value: now() }))
   on('session.info', () => ({ value: { transcriptPath: '/t', platform } }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
+  on('session.usage', (_, e) => {
+    const breakdown = e.breakdown === undefined || compactWindow === undefined ? {} : { breakdown: breakdownOf(compactWindow) }
+
+    return { value: { startedAt: 0, context: { window: 200_000, ...breakdown }, rateLimits: [] } }
+  })
   on('theme.set', (_, e) => {
     looks.push(e)
 
@@ -164,6 +186,69 @@ describe('seasonal-theme', () => {
     const svg = await drawn($)
     expect(String(svg?.props.source)).toMatch(/>43%<\/text>/)
     expect(String(svg?.props.alt)).toContain('43% of the context window is used.')
+  })
+
+  test('with a smaller auto-compact window, the sign leads with the percent to it, the whole window under it', async ($, on) => {
+    engine(on, { compactWindow: 80_000 })
+    await start($)
+    // 40,000 tokens: 50% of the 80,000-token compaction window, 20% of the 200,000-token whole.
+    await $.session.measure(reading(20))
+
+    const svg = await drawn($)
+    expect(String(svg?.props.source)).toMatch(/<text class="numerals"[^>]*>50%<\/text>/)
+    expect(String(svg?.props.source)).toMatch(/>20% of window<\/text>/)
+    expect(String(svg?.props.alt)).toContain('50% of the way to auto-compact; 20% of the context window is used.')
+  })
+
+  test('with a smaller auto-compact window, the gauge fills to it', async ($, on) => {
+    engine(on, { compactWindow: 80_000 })
+    await start($)
+    await $.session.measure(reading(38))
+
+    const svg = await drawnScene($)
+    expect(svg).toContain('data-level="4"')
+    expect(svg).toContain('data-fill="95"')
+  })
+
+  test('with a smaller auto-compact window, the status line leads with the percent to it', async ($, on) => {
+    const { statuses } = engine(on, { platform: 'wsl', compactWindow: 80_000 })
+    await start($)
+    await $.session.measure(reading(20))
+
+    expect(statuses.at(-1)).toBe('WSL · 50% to compact · 20% context')
+  })
+
+  test('with a smaller auto-compact window, /scene previews the percent to it', async ($, on) => {
+    engine(on, { compactWindow: 80_000 })
+    await start($)
+    await $.session.measure(reading(20))
+
+    expect((await $.command.run(scene('80'))).text).toBe(
+      'Scene: fall, by date.\nContext: 80% to compact, 32% of the window (preview; live is 50%), a big pile (warm warning).\n/scene off ends the preview.',
+    )
+    expect(await drawnScene($)).toMatch(/>32% of window<\/text>/)
+  })
+
+  test('a pile stored before the auto-compact gauge is replaced, not misread', async ($, on) => {
+    engine(on)
+    const old = { level: 3, fill: 80, percent: 80, from: 3, fromFill: 80, transition: 'none', time: 1 }
+    on('state.get', (_, e, next) =>
+      e.key === 'pile' ? { value: { value: { shape: 'pile-4', value: old }, version: 1 } } : next(e),
+    )
+
+    const svg = await drawnScene($)
+    expect(svg).toContain('data-fill="0"')
+    expect(svg).toMatch(/>CONTEXT<\/text>/)
+  })
+
+  test('a reading an older version stored is replaced, not misread', async ($, on) => {
+    engine(on)
+    // What the code before the auto-compact gauge stored: no share, under the old tag.
+    on('state.get', (_, e, next) =>
+      e.key === 'reading' ? { value: { value: { shape: 'reading-1', value: { live: 70, preview: null } }, version: 1 } } : next(e),
+    )
+
+    expect(await $.command.run(scene(''))).toMatchObject({ text: 'Scene: fall, by date.\nContext: no reading yet.' })
   })
 
   test('with no reading yet the backdrop is the plain fall scene', async ($, on) => {

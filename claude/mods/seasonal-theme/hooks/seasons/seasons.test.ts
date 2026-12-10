@@ -22,21 +22,23 @@ for (const season of SEASONS) {
     test('every level and move draws a scene the engine accepts', () => {
       for (const fill of FILLS) {
         for (const [transition, fromFill] of MOVES) {
-          const view = { level: levelAt(fill), fill, percent: fill, from: levelAt(fromFill), fromFill, transition, time: 12345 }
+          const view = { level: levelAt(fill), fill, percent: fill, from: levelAt(fromFill), fromFill, transition, time: 12345, fullWindow: null }
 
           expect(sceneProblems(season.draw(view, 0))).toEqual([])
         }
       }
     })
 
-    test('every move between any two fills stays under the size cap', () => {
-      for (const from of FILLS) {
-        for (const to of FILLS) {
-          const view = { level: levelAt(from), fill: from, percent: from, from: levelAt(from), fromFill: from, transition: 'none' as const, time: 12345 }
-          const next = settle(view, { live: from, preview: null }, { live: to, preview: null }, 12345)
+    test('every move between any two fills stays under the size cap, measuring either window', () => {
+      for (const compactShare of [null, 0.4]) {
+        for (const from of FILLS) {
+          for (const to of FILLS) {
+            const view = { level: levelAt(from), fill: from, percent: from, from: levelAt(from), fromFill: from, transition: 'none' as const, time: 12345, fullWindow: null }
+            const next = settle(view, { live: from, preview: null, compactShare }, { live: to, preview: null, compactShare }, 12345)
 
-          if (next !== null) {
-            expect(sceneProblems(season.draw(next, 0))).toEqual([])
+            if (next !== null) {
+              expect(sceneProblems(season.draw(next, 0))).toEqual([])
+            }
           }
         }
       }
