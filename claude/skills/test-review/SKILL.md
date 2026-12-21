@@ -23,7 +23,8 @@ A test guards a behavior only if breaking that behavior makes it fail. Reading t
    - **Miswire it:** invert the comparison, pass the first item instead of the current one, swap two columns or arguments, take the max instead of the sum.
 
    Make each break by replacing text that occurs exactly once in the file, and keep it compiling and type-checking. Spend the budget on money, security and data-handling guards, ordering, filtering and wiring first.
-4. **Run.** For each break, run the tests related to the changed file (`vitest related --run <file>`, or the module's test file) and record pass or fail. Restore the file from a copy, then confirm `git status --porcelain` is empty again; if it isn't, stop and report nothing from that run on. Count a failure only when the failing assertion is about the broken behavior, not a compile error, import error or timeout.
+4. **Run.** For each break, run the tests related to the changed file (`vitest related --run --maxWorkers=8 <file>`, or the module's test file) and record pass or fail. Restore the file from a copy, then confirm `git status --porcelain` is empty again; if it isn't, stop and report nothing from that run on. Count a failure only when the failing assertion is about the broken behavior, not a compile error, import error or timeout.
+   - **Cap workers at 8 on every run** (Vitest and Jest `--maxWorkers=8`, pytest-xdist `-n 8`). The default is one worker per CPU, and parallel sessions running full suites have exhausted memory.
    - **Before calling a break a survivor,** re-apply it and run the whole test suite for that package once. If another test fails, the behavior is guarded elsewhere: report it under Caught with that test's name, not as a miss.
    - Finish with one clean run of the same tests.
 5. **Read the assertions** the diff adds or changes, without running anything. Flag:
@@ -62,5 +63,6 @@ Severity: **Medium** when the break defeats a guard on security, permissions, mo
 | Counting a compile error or timeout as a catch | Check the failing assertion names the behavior |
 | Calling a break a miss when a sibling test catches it | Run the package's whole suite before reporting a survivor |
 | Running the whole suite for every break | Related tests per break; the whole suite only to confirm survivors |
+| Leaving the runner's worker count at its default | `--maxWorkers=8` (or `-n 8`) on every run |
 | Suggesting a test that compares two outputs (panel A matches panel B) | Both can be wrong together; expect a value from the input data |
 | Reporting style or naming | Out of scope: this review asks only whether tests can fail |
