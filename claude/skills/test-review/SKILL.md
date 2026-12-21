@@ -43,7 +43,7 @@ A test guards a behavior only if breaking that behavior makes it fail. Reading t
 
 **Missed**, most severe first. Each: `path:line` of the behavior · the break · why the tests miss it · severity · the test that would catch it (one sentence or a short snippet). The suggested test must fail under its break: take its expected value from the input data, never from another output of the code under review.
 
-Severity: **Medium** when the break defeats a guard on security, permissions, money or sensitive data; **Low** otherwise. A survivor is never a Nit.
+Severity, on `/challenge-review`'s P1–P4 scale: **P2** when the break defeats a guard on security, permissions, money or sensitive data; **P3** otherwise. A survivor is never a P4.
 
 **Weak assertions**, from step 5, each with the test's `path:line`.
 

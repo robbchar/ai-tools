@@ -140,7 +140,7 @@ A full review is `/code-review`, `/test-review` and `/drift-check`, then `/chall
 
 ##### `full-review`
 
-Runs the review flow in one command: the finders in parallel (`/test-review` and `/drift-check` as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. It ends with a fix list in priority order (P1 first, by what to do first) and changes nothing until you pick.
+Runs the review flow in one command: the finders in parallel (`/test-review` and `/drift-check` as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. Every finding is labeled P1–P4 (see `challenge-review`), and it ends with a fix list grouped by those labels, so you can answer "fix them all" or "post the P1s and P2s". It changes nothing until you pick.
 
 ```
 /full-review [PR number | branch | base..head] [quick | standard | deep]
@@ -190,7 +190,8 @@ For a project that sets `autoMemoryDirectory`, append `--dir <absolute path>` af
 Hardens the findings a review has produced before anything is posted or fixed:
 
 - **Focus passes**, one subagent each for failure paths, data exposure and permissions. Each must list every item in scope (each operation, sink or API call) and give an outcome for every one, so it can't stop after its first few finds.
-- **An evidence bar**: a High or Medium finding needs a repro that was actually run, or a code change no test caught. Otherwise it's capped at Low and tagged unverified.
+- **One scale**: every finding is labeled P1 (wrong data, a security hole, an outage), P2 (wrong behavior a user or operator will hit), P3 (low impact) or P4 (nit). `/test-review` and `/drift-check` rate on it too.
+- **An evidence bar**: a P1 or P2 finding needs a repro that was actually run, or a code change no test caught. Otherwise it's capped at P3 and tagged unverified.
 - **An audit round**: a fresh subagent gets the findings numbered, with no reviewer names, and confirms or refutes each one, checks each proposed fix, and reconsiders dismissed findings.
 
 Every subagent works in a scratch worktree, so it can't read plans or notes left in your own tree.
