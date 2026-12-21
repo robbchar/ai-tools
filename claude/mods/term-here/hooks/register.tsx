@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderSurface } from 'claude-code'
+import type { EngineInterface, Register, RenderSurface, SessionInfo } from 'claude-code'
 import type { TermHereCwd } from '../types'
 
 const cwdAtom = atom({ plugin: 'term-here', key: 'cwd' } as const, '' as TermHereCwd)
 
 type Launcher = { name: string; argv: (dir: string) => string[] }
+type Platform = NonNullable<SessionInfo['platform']>
 
 // Windows launches go through PowerShell's Start-Process: it detaches the new
 // window (so this call returns at once), reads the path from an env var (no
@@ -12,8 +13,13 @@ type Launcher = { name: string; argv: (dir: string) => string[] }
 // exit non-zero so the next launcher gets its turn.
 const ps = (script: string) => ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script]
 
-// Tried in order; the first that exits 0 wins. Reorder to change preference.
-const LAUNCHERS: readonly Launcher[] = [
+// Linux launchers stay in the foreground until the terminal closes, and process.run
+// would kill it at the timeout: fork it off with no pipes, exiting 127 if it is missing.
+const DETACH = 'command -v "$1" >/dev/null || exit 127; setsid -f "$@" >/dev/null 2>&1 </dev/null'
+const detached = (...argv: string[]) => ['sh', '-c', DETACH, 'sh', ...argv]
+
+// Each list is tried in order; the first that exits 0 wins. Reorder to change preference.
+const WINDOWS: readonly Launcher[] = [
   // Same window as the pinned "Git Bash" shortcut: Windows Terminal's profile.
   {
     name: 'Windows Terminal (Git Bash)',
@@ -37,7 +43,6 @@ const LAUNCHERS: readonly Launcher[] = [
     argv: () => ps('Start-Process powershell.exe -WorkingDirectory $env:TERM_HERE_DIR -ErrorAction Stop'),
   },
   { name: 'Windows Terminal', argv: dir => ['wt.exe', '-d', dir] },
-  { name: 'Terminal', argv: dir => ['open', '-a', 'Terminal', dir] }, // macOS
 ]
 
 // WSL has no Windows PATH here, so wt.exe needs its full path; wsl.exe --cd takes the Linux path as is.
@@ -49,7 +54,26 @@ const WSL_LAUNCHER: Launcher = {
   ],
 }
 
-const launchersFor = (dir: string) => (dir.startsWith('/') ? [WSL_LAUNCHER, ...LAUNCHERS] : LAUNCHERS)
+const LINUX: readonly Launcher[] = [
+  // What Super+Return runs: the default terminal, in its own uwsm scope.
+  { name: 'Omarchy terminal', argv: dir => detached('omarchy-launch-terminal', `--dir=${dir}`) },
+  { name: 'default terminal (xdg-terminal-exec)', argv: dir => detached('xdg-terminal-exec', `--dir=${dir}`) },
+]
+
+const MACOS: readonly Launcher[] = [{ name: 'Terminal', argv: dir => ['open', '-a', 'Terminal', dir] }]
+
+const LAUNCHERS: Record<Platform, readonly Launcher[]> = {
+  windows: WINDOWS,
+  wsl: [WSL_LAUNCHER, ...WINDOWS],
+  linux: LINUX,
+  macos: MACOS,
+  unknown: [...WINDOWS, ...LINUX, ...MACOS],
+}
+
+async function launchersFor($: EngineInterface): Promise<readonly Launcher[]> {
+  const { platform = 'unknown' } = await $.session.info()
+  return LAUNCHERS[platform]
+}
 
 async function refreshCwd($: EngineInterface): Promise<string> {
   const cwd = await $.session.cwd()
@@ -60,7 +84,7 @@ async function refreshCwd($: EngineInterface): Promise<string> {
 async function openTerminal($: EngineInterface): Promise<string> {
   const dir = await refreshCwd($)
   const skipped: string[] = []
-  for (const launcher of launchersFor(dir)) {
+  for (const launcher of await launchersFor($)) {
     try {
       const { exitCode, stderr } = await $.process.run(launcher.argv(dir), {
         timeoutMs: 10_000,
