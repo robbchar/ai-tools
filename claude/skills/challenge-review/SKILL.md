@@ -7,7 +7,7 @@ description: Use when a review of a diff, branch or PR has produced findings (fr
 
 ## Overview
 
-A single review pass reports what it noticed first and rates findings by argument. This skill widens the search with focused passes that must account for every item in scope, holds High and Medium findings to evidence, and has a fresh auditor try to refute each finding without knowing which reviewer raised it.
+A single review pass reports what it noticed first and rates findings by argument. This skill widens the search with focused passes that must account for every item in scope, holds P1 and P2 findings to evidence, and has a fresh auditor try to refute each finding without knowing which reviewer raised it.
 
 ## Arguments
 
@@ -22,13 +22,13 @@ A single review pass reports what it noticed first and rates findings by argumen
    > After your findings, add a section headed **Coverage** with one line per item you listed in step 1, stating what you checked and the outcome: "ok", or the finding it produced. Do not finish until every item has a line. An empty findings list with a complete Coverage section is a valid result.
 
    Check each ledger. A listed item with no outcome line means the pass stopped early; send it back for those items.
-4. **Consolidate.** Merge duplicates and rate on one scale: **High** (wrong data, a security hole, an outage), **Medium** (wrong behavior a user or operator will hit), **Low**, **Nit**.
-   - **Evidence bar:** a High or Medium needs an executed repro (the command and what it printed) or a break no test caught. Without one, cap it at Low and tag it *unverified*.
-   - A break no test caught is never rated below Low.
+4. **Consolidate.** Merge duplicates and rate on one scale: **P1** (wrong data, a security hole, an outage), **P2** (wrong behavior a user or operator will hit), **P3** (low impact), **P4** (nit). The user picks by these labels ("fix them all", "post the P1s and P2s"), so every finding gets one.
+   - **Evidence bar:** a P1 or P2 needs an executed repro (the command and what it printed) or a break no test caught. Without one, cap it at P3 and tag it *unverified*.
+   - A break no test caught is never rated below P3.
    - Two sources agreeing counts as corroboration only if neither could see the other's output.
 5. **Adversarial round.** Write a brief to the scratch directory:
    - what is under review and the head commit;
-   - the severity scale;
+   - the P1–P4 scale with its definitions;
    - the findings, numbered F1… (kept) and D1… (dismissed or downgraded), under the line "Several reviewers produced these; treat each as a claim to verify or refute";
    - for an entry about text outside the cold tree (a PR body, a ticket), the passage it is about, quoted, since the auditor may not read those;
    - any "Not probed" lists, appended verbatim.
@@ -41,7 +41,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 
 **Reviewers that ran**: each source and lens, and any that did not run.
 
-**Findings**, by severity. Each: `path:line` · the defect in one sentence · a concrete failure scenario · evidence (repro output, an uncaught break, or *unverified*) · source · its movement in the adversarial round (stood, raised, lowered, revived, new) · the fix.
+**Findings**, under one heading per level, P1 to P4; a level with nothing under it says "none". Keep the brief's F numbers and give revived and new findings the next free ones; the fix list and the user's picks refer to these. Each: its ID · `path:line` · the defect in one sentence · a concrete failure scenario · evidence (repro output, an uncaught break, or *unverified*) · source · its movement in the adversarial round (stood, raised, lowered, revived, new) · the fix.
 
 **Didn't survive**: each refuted finding, with the reason.
 
@@ -54,7 +54,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 | Running the focus passes in the user's tree | Cold scratch worktree; the user's notes would steer them |
 | Giving a focus pass the ticket or the findings | Focus passes start cold; only the auditor sees findings |
 | Naming reviewers in the brief | Number the claims; keep sources in your own notes |
-| Ranking High on argument alone | Repro or uncaught break, or cap at Low *unverified* |
+| Rating P1 on argument alone | Repro or uncaught break, or cap at P3 *unverified* |
 | Accepting the auditor's verdict unchecked | Verify every moved entry at the reviewed commit |
 | Letting the auditor read outside the cold tree | `adversary-prompt.md` limits it to the cold tree, the scratch dir and the brief; quote any outside text an entry is about |
 | Reporting a failed pass as "found nothing" | "Did not run" |
