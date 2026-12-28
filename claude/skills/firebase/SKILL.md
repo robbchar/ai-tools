@@ -48,4 +48,13 @@ service cloud.firestore {
 Never modify rules outside the current app's namespace block. In addition all firestore rules are only kept within the ~/Projects/firebase-robbchar-config project which should be updated with anything new and then deployment happens from that project.
 
 ## Testing
-It is imperitave and required that all testing of anything that uses firebase much have mocks so that firebase is not hit directly during testing.
+
+Tests must never touch the live Firebase project, because that costs money and
+can change real data.
+
+- Unit tests: mock our own data-access functions, or the Firebase SDK where
+  there isn't one. Mocks are fast and make failure cases easy to test.
+- Security rules, and anything that depends on real Firebase behavior: use the
+  Firebase Emulator Suite, with a `demo-` project ID so nothing can reach the
+  live project.
+- If a test can't run either way, stop and ask.
