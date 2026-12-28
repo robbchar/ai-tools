@@ -20,6 +20,8 @@ and skip the filler.
 
 ## Commits
 
+- One logical change per commit. Stage files by name; don't sweep unrelated
+  edits in with `-a`. Ask before committing a diff that mixes concerns.
 - Conventional Commits. Summary under 72 characters, 50 if possible.
 - Add a body unless the diff speaks for itself: what changed, why, and any
   alternative you rejected. Don't restate the diff.
@@ -27,7 +29,8 @@ and skip the filler.
 
 ## Issues
 
-Title in Conventional Commit style. Body:
+Title in Conventional Commit style. Take acceptance criteria from the source or
+ask; never invent them. Show the draft before creating it. Body:
 
 ```markdown
 ## Context
@@ -46,7 +49,8 @@ Title in Conventional Commit style. Body:
 ## Pull requests
 
 Open early and always as a draft (`--draft`). Run `gh pr ready` only when asked.
-Title in Conventional Commit style, covering every commit on the branch. Body:
+Title in Conventional Commit style, covering every commit on the branch. Show the
+title and body before creating it. Body:
 
 ```markdown
 ## Summary

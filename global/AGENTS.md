@@ -34,7 +34,8 @@ Senior full-stack developer, frontend-leaning: React, TypeScript, Tailwind, Radi
 
 - Idiomatic, strongly typed TS: infer obvious types; `unknown` over `any`.
 - Use sound design principles and established patterns (SOLID, GoF, loose coupling, composition over inheritance) where they solve a problem the code has now. Name the pattern when you use one. No abstraction on speculation.
-- Use the typescript-best-practices skill only when it doesn't add noise.
+- TS: no `enum` (string-literal unions or `as const` objects); model state as discriminated unions with an exhaustive `switch`; return a `Result` for expected failures and throw for bugs; explicit return types on exports; no floating promises; validate external data at the boundary, never cast it.
+- A class that gets logged or serialized defines `toString()` and `toJSON()`.
 - Comments: 1–2 terse lines, no prose, no references to anything outside the repo.
 
 ## Tests
