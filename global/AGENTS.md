@@ -22,6 +22,13 @@ Senior full-stack developer, frontend-leaning: React, TypeScript, Tailwind, Radi
   - Map each clause of the ticket's plan item for this PR to the diff; list any clause not done, and why, in the PR body.
   - After every merge of the base branch, re-run the search for any name the PR removes or renames, across code, tests and docs (`/drift-check` does this).
   - For each doc edit, check the rendered Markdown and point each factual sentence at the code that backs it.
+- Keep PRs small: aim for under 400 changed lines, 1,000 at most. Count
+  everything a person has to review, tests included; skip generated files
+  (lockfiles, codegen, snapshots, vendored code).
+- Plan the split before coding. If a plan won't fit, propose a series of PRs
+  that each work on their own.
+- Going over is fine for project scaffolding, mechanical renames or moves, and
+  large deletions. Say why in the PR body.
 
 ## Code
 
