@@ -5,12 +5,12 @@ description: >-
   settings, type-level modeling (discriminated unions, branded/nominal types,
   `as const`/`satisfies`, exhaustiveness), `unknown` over `any`, immutability,
   error handling with a Result type, null/undefined hygiene, async/promise
-  rules, module and naming conventions, and the project rule that every class
-  exposes `toString()` and `toJSON()`. Use when writing new TypeScript, doing
+  rules, module and naming conventions, and `toString()`/`toJSON()` for classes
+  that get logged or serialized. Use when writing new TypeScript, doing
   code review, setting up a tsconfig, modeling a domain type, or answering
   "what is the idiomatic TypeScript way to do this" questions. Ships ready-to-
   copy templates for value objects, entities, errors, Result, state machines,
-  branded types, type guards, and a strict tsconfig.
+  branded types, and type guards.
 ---
 
 # TypeScript Best Practices & Idioms
@@ -20,9 +20,7 @@ illegal states out of existence, prefer narrow types over `any`, make
 invariants explicit, and keep runtime behavior (serialization, equality,
 errors) predictable.
 
-This skill is about *idioms and conventions*. For OO design pressure use
-`solid-principles` and `design-principles`; for named patterns use
-`gof-patterns`. This skill does not re-explain those.
+This skill is about *idioms and conventions*, not OO design or patterns.
 
 ## How to use this skill
 
@@ -37,27 +35,17 @@ This skill is about *idioms and conventions*. For OO design pressure use
    (strict tsconfig, no `any`, no floating promises) are non-negotiable
    because their failure mode is silent.
 
-## Project rule: every class has `toString()` and `toJSON()`
+## `toString()` and `toJSON()`
 
-This is a hard convention in this codebase, not a suggestion.
+Add these to a class that gets logged, interpolated into a string, or
+serialized. Skip them otherwise.
 
-- **`toJSON()`** — returns a plain, serializable object. `JSON.stringify`
-  calls it automatically, so logs, API responses, and persistence get a
-  stable, intentional shape instead of leaking private fields, class
-  internals, or `undefined`. Never return the instance itself.
-- **`toString()`** — returns a short human-readable identifier for logs,
-  error messages, and template literals (`` `order ${order}` ``). It is for
-  humans; `toJSON()` is for machines. They are not interchangeable.
+- **`toJSON()`** returns a plain object, so `JSON.stringify` gives a stable,
+  intentional shape instead of whatever fields are public today.
+- **`toString()`** returns a short readable identifier for logs and errors.
 
-Why it is mandatory: without `toJSON()`, serialization is accidental — it
-exposes whatever fields happen to be public today and breaks the moment a
-private field is added. Without `toString()`, a class interpolated into a
-string is `[object Object]`, which destroys logs and error context. Both
-methods make the class's *external contract* explicit and decoupled from
-its internal representation (information hiding). See
-`references/tostring-tojson.md` for the full rationale, edge cases
-(circular refs, `Date`, `bigint`, secrets redaction), and the
-copy-ready pattern. Every template in `templates/` demonstrates it.
+See `references/tostring-tojson.md` for edge cases (circular refs, `Date`,
+`bigint`, redacting secrets).
 
 ## Decision guide
 
@@ -85,14 +73,13 @@ copy-ready pattern. Every template in `templates/` demonstrates it.
 - `references/idioms.md` — every rule above with motivation, a bad
   example, the idiomatic refactor, TypeScript-specific notes, and when the
   rule is over-engineering.
-- `references/tostring-tojson.md` — the mandatory `toString`/`toJSON`
+- `references/tostring-tojson.md` — the `toString`/`toJSON`
   convention in depth: contract, edge cases, redaction, testing.
 
 ## Templates (copy and adapt)
 
 | File | Use case |
 |---|---|
-| `templates/tsconfig.json` | Strict baseline compiler config |
 | `templates/value-object.ts` | Immutable validated value (Money, Email) with factory, `equals`, `toString`/`toJSON` |
 | `templates/entity.ts` | Domain entity with identity, lifecycle, `toString`/`toJSON` |
 | `templates/result.ts` | `Result<T, E>` type + `ok`/`err`/`map`/`unwrap` helpers |
@@ -108,6 +95,5 @@ These are silent-failure rules; apply them everywhere from day one:
 1. `strict: true` (and `noUncheckedIndexedAccess`) in tsconfig.
 2. No `any` in committed code — `unknown` + narrowing instead.
 3. No floating promises — `await` or explicit `void`.
-4. Every class implements `toString()` and `toJSON()`.
-5. Exported functions have explicit return types.
-6. External/untrusted data is validated at the boundary, never cast.
+4. Exported functions have explicit return types.
+5. External/untrusted data is validated at the boundary, never cast.

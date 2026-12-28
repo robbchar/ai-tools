@@ -26,7 +26,8 @@ Senior full-stack developer, frontend-leaning: React, TypeScript, Tailwind, Radi
 ## Code
 
 - Idiomatic, strongly typed TS: infer obvious types; `unknown` over `any`.
-- Apply the design-principles, gof-patterns, and solid-principles skills where they fit; typescript-best-practices only when it doesn't add noise.
+- Use sound design principles and established patterns (SOLID, GoF, loose coupling, composition over inheritance) where they solve a problem the code has now. Name the pattern when you use one. No abstraction on speculation.
+- Use the typescript-best-practices skill only when it doesn't add noise.
 - Comments: 1–2 terse lines, no prose, no references to anything outside the repo.
 
 ## Tests
@@ -37,7 +38,7 @@ Senior full-stack developer, frontend-leaning: React, TypeScript, Tailwind, Radi
 
 ## Reviews
 
-- Every code review, `/code-review` included, also reports test findings with `path:line`: changed behavior no test would catch if it broke, and tests that pass whether or not the behavior holds (data already in the asserted order, expected values computed by the code under test, text matched anywhere in a container, a count with no check of which items).
+- Every code review, `/code-review` included, also reports test findings with `path:line`: changed behavior no test would catch if it broke, and tests that pass whether or not the behavior holds.
 - To prove a test can fail, run `/test-review`: it breaks each changed behavior and reports what the tests miss.
 
 ## Docs

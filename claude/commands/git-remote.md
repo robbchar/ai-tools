@@ -1,7 +1,7 @@
 ---
 description: Create the GitHub remote for this project and make it look sharp — name, license, real README, contributing, security, issue templates.
 argument-hint: [optional repo name]
-model: claude-sonnet-4-6
+model: sonnet
 ---
 
 # git-remote
@@ -107,7 +107,7 @@ See [SECURITY.md](SECURITY.md).
 ```
 
 Read from `docs/PROJECT.md` for the "Why" — never invent it. If
-PROJECT.md is empty, send the user back to `/explore` first.
+PROJECT.md is empty or missing, ask the user.
 
 ### CONTRIBUTING.md — short, honest, opinionated
 

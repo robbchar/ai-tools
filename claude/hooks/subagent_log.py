@@ -29,7 +29,7 @@ from pathlib import Path
 # leaking — dumping content instead of reporting findings. Tune from real data
 # after a week; these are starting guesses.
 LEAK_THRESHOLDS = {
-    "scout": 2500,
+    "Explore": 2500,
     "diff-reviewer": 6000,
     "sleuth": 5000,
 }
@@ -112,7 +112,10 @@ def main() -> None:
 
     agent_type = payload.get("agent_type") or "unknown"
     transcript = payload.get("agent_transcript_path")
-    text = final_message(Path(transcript)) if transcript else ""
+    # The documented field; the transcript format is internal, so it is the fallback.
+    text = payload.get("last_assistant_message")
+    if not isinstance(text, str):
+        text = final_message(Path(transcript)) if transcript else ""
 
     chars = len(text)
     threshold = LEAK_THRESHOLDS.get(agent_type, DEFAULT_THRESHOLD)

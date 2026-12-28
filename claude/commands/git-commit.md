@@ -1,7 +1,7 @@
 ---
-description: Stage and commit current changes using Conventional Commits, branch-or-trunk by size. Uses the `github` skill.
+description: Stage and commit current changes using Conventional Commits, on a branch. Uses the `github` skill.
 argument-hint: [optional summary or scope hint]
-model: claude-haiku-4-5-20251001
+model: haiku
 ---
 
 # commit
@@ -25,13 +25,10 @@ Defers to the **`github`** skill for branching and message format.
 3. **Check change size first.** Roughly: count files changed and lines
    touched. If it looks like **a lot** (rule of thumb: >10 files OR
    >300 lines OR touches >2 distinct concerns), **stop and ask** whether
-   a short-lived branch would be better. Recommend a name in
-   `<type>/<slug>` form derived from the diff (e.g.
-   `feat/order-fulfillment-tx`). Wait for the user before continuing.
-4. **Decide branch vs trunk** per `github` skill:
-   - Trunk → commit straight to `main` for tiny, obvious changes.
-   - Branch → create `<type>/<short-slug>` if the change is non-trivial,
-     spans multiple files meaningfully, or implements a story task.
+   to split it, and suggest how. Wait for the user before continuing.
+4. **Check the branch.** On the default branch, create
+   `<type>/<short-slug>` first (`git switch -c`). Never commit straight
+   to `main` unless the user asks for it.
 5. **Stage everything with `-am`.** Use `git commit -am "<summary>"`
    (with `-F` for the long body via a HEREDOC file when needed) so
    tracked modifications and deletions are all included — nothing gets
@@ -58,8 +55,8 @@ Defers to the **`github`** skill for branching and message format.
   commit without it.
 - Always use `-am` (plus explicit `git add` for new files) so nothing
   tracked is left out of the commit.
-- If the change is large (see step 3 thresholds), stop and recommend a
-  branch name before committing.
+- If the change is large (see step 3 thresholds), stop and suggest a split
+  before committing.
 - Never push as part of `/git-commit` unless the user asks.
 - Never `--no-verify` or `--no-gpg-sign`.
 - Never force-push.
@@ -69,5 +66,5 @@ Defers to the **`github`** skill for branching and message format.
 
 ## Hand off
 
-Report: branch (created or trunk), files staged, summary line, and the
+Report: branch (new or existing), files staged, summary line, and the
 new commit SHA.

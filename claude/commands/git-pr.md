@@ -1,7 +1,7 @@
 ---
 description: Open a pull request with a clear summary, verification plan, and risk note via `gh pr create`. Uses the `github` skill.
 argument-hint: [optional base branch or PR title hint]
-model: claude-haiku-4-5-20251001
+model: haiku
 ---
 
 # pr
@@ -33,11 +33,10 @@ skill's PR template.
      steps). Reviewer should be able to run these in order.
    - **Risk / rollback** — one or two lines; be honest if it's low risk.
    - `Closes #N` footer if it resolves an issue.
-5. **Show the draft** to the user before creating. Confirm `--draft` if
-   work is still in progress.
-6. **Create** with a HEREDOC body:
+5. **Show the draft** to the user before creating.
+6. **Create as a draft**, always, with a HEREDOC body:
    ```bash
-   gh pr create --title "<title>" --body "$(cat <<'EOF'
+   gh pr create --draft --title "<title>" --body "$(cat <<'EOF'
    ...
    EOF
    )"

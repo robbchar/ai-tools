@@ -1,116 +1,59 @@
 # ai-tools
 
-A collection of utilities, hooks, and scripts for working with AI tools and platforms. Currently focused on [Claude Code](https://docs.anthropic.com/en/docs/claude-code), with room to grow.
+Every file I use to configure or extend AI coding tools, mainly [Claude Code](https://code.claude.com/docs) with wrappers for Codex: global rules, settings, agents, commands, skills, hooks and mods.
+
+My Linux desktop setup is a separate repo, linux-setup. It clones this one and runs its installer.
+
+## Install
+
+```bash
+bash install.sh --dry-run   # see what it would link
+bash install.sh             # link it into ~/.agents, ~/.claude and ~/.codex
+```
+
+Anything already in the way moves to `~/.dotfiles-backup/`. To take a single tool instead, copy or symlink it as its section below says.
 
 ## Structure
 
 ```
 ai-tools/
-└── claude/
-    ├── Claude.md
-    ├── agents/
-    │   ├── Explore.md
-    │   ├── diff-reviewer.md
-    │   ├── scout.md
-    │   ├── sleuth.md
-    │   └── test-runner.md
-    ├── hooks/
-    │   └── PreToolsUse/
-    │       ├── smart_approver.py
-    │       └── test_smart_approver.py
-    ├── mods/
-    │   ├── seasonal-theme/
-    │   └── term-here/
-    └── skills/
-        ├── challenge-review/
-        │   ├── SKILL.md
-        │   ├── adversary-prompt.md
-        │   └── lenses/
-        ├── drift-check/
-        │   ├── SKILL.md
-        │   ├── removed_names.py
-        │   └── workflow_paths.py
-        ├── full-review/
-        │   └── SKILL.md
-        ├── memory-upkeep/
-        │   ├── SKILL.md
-        │   ├── memory_lint.py
-        │   ├── memory_lint_hook.py
-        │   └── pr_status.py
-        ├── ready-check/
-        │   └── SKILL.md
-        └── test-review/
-            └── SKILL.md
+├── install.sh         links everything into ~
+├── global/AGENTS.md   rules for every agent in every project
+├── claude/
+│   ├── settings.json  permissions, hooks, env
+│   ├── agents/        subagents
+│   ├── commands/      slash commands
+│   ├── skills/        skills
+│   ├── hooks/         scripts settings.json runs
+│   ├── mods/          Claude Code plugins
+│   └── wt/            lists worktrees with live sessions
+└── codex/             Codex wrappers for the review skills
 ```
 
 ## Claude
-
-Tools and configuration for Claude Code, Anthropic's agentic coding CLI.
 
 ### Agents
 
 Subagent definitions that Claude hands work to; you don't call them yourself. Install one by copying or symlinking its file into `~/.claude/agents/`.
 
-- **`Explore`**: read-only codebase exploration on a fast model. Returns file paths, line numbers and how the pieces connect.
+- **`Explore`**: read-only codebase exploration on a cheaper model than the built-in one. Answers "where is X" and "how is Y wired" with `file:line` anchors, never file contents.
 - **`diff-reviewer`**: a cold review of a change set by a reviewer that doesn't know why the code was written that way. Reports findings only as concrete failure scenarios.
-- **`scout`**: answers "where is X" and "how is Y wired" with `file:line` anchors, never file contents.
 - **`sleuth`**: reproduces a failing build, test or command in its own worktree and narrows it to a cause. Returns the diagnosis and a suggested fix, not the fix.
 - **`test-runner`**: runs tests, lint and typecheck after a change and reports only the failures.
 
+### Commands
+
+- **`/git-commit`**, **`/git-issue`**, **`/git-pr`**, **`/git-remote`**: commit, open an issue, open a draft PR, or create the GitHub remote, following the `github` skill.
+- **`/quick-fix`**: a small, obvious fix without a planning round.
+
 ### Hooks
 
-Claude Code supports lifecycle hooks that run before and after tool use. These live in `.claude/settings.json` and are invoked with JSON on stdin.
+`claude/settings.json` runs these. See the [hooks documentation](https://code.claude.com/docs/en/hooks).
 
-See the [Claude Code hooks documentation](https://docs.anthropic.com/en/docs/claude-code/hooks) for the full hook API.
-
-#### PreToolUse
-
-Hooks that run before Claude Code executes a tool, allowing you to approve, deny, or pass through the action.
-
----
-
-##### `smart_approver.py`
-
-Decomposes compound bash commands and checks each sub-command against the `allow`/`deny` patterns in your `settings.json`. Solves the problem of Claude Code's built-in pattern matching not handling `&&`, `||`, `;`, pipes, subshells `$()`, or git's `-C` flag.
-
-**What it handles:**
-- Compound operators: `&&`, `||`, `;`, `|`, newlines
-- Subshell extraction: `$(...)`  and backticks
-- git global flags: `-C /path`, `--git-dir`, `--work-tree`
-- Environment variable prefixes: `FOO=bar git status`
-- Heredoc stripping
-- Shell structural keywords (`do`, `done`, `then`, etc.)
-- Merged settings from global, project, and project-local `settings.json` layers
-
-**Install:**
-
-Add to your `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /path/to/ai-tools/claude/hooks/PreToolsUse/smart_approver.py"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-**Verbose logging:**
-
-```bash
-SMART_APPROVER_VERBOSE=1 claude
-```
-
----
+- **`quiet_flags.py`** (PreToolUse): adds a quiet reporter to Vitest and a 30-commit limit to a bare `git log`. Leaves ranges and path lists alone.
+- **`subagent_log.py`** (SubagentStop): logs how much each subagent returned to the parent. `subagent_report.py` summarizes the log.
+- **`precompact_summary_instructions.md`** and **`postcompact_reminder.md`**: what a compaction must keep, and what to do right after one.
+- **`memory_lint_hook.py`** (PostToolUse): see `memory-upkeep` below.
 
 ### Mods
 
@@ -243,15 +186,23 @@ Run it after `/code-review`, which looks for bugs in the code rather than gaps i
 
 ---
 
+##### Other skills
+
+- **`design-aesthetic`**: my UI preferences: density, motion, color, components.
+- **`firebase`**: rules for the shared Firebase project my personal apps live in.
+- **`github`**: commit, branch, issue and PR conventions.
+- **`security-web`**: security review for React/Vite, Firebase and MySQL.
+- **`typescript-best-practices`**: TypeScript idioms and templates.
+
+---
+
 ## Roadmap / Ideas
 
-Codex wrappers for the skills are in [codex/](codex/README.md), following the
-[plan for using the skills in Codex](docs/agent-portability-plan.md). They haven't
-been run in Codex itself yet.
+Codex wrappers for the skills are in [codex/](codex/README.md). They haven't been
+run in Codex itself yet.
 
 This repo is intentionally open-ended. Some directions it could grow:
 
-- **Other Claude hooks** — PostToolUse, Notification, Stop
 - **Other AI platforms** — Cursor rules, Copilot config, platform-agnostic prompt utilities
 - **Prompt libraries** — Reusable system prompts or task templates
 - **MCP utilities** — Helpers for building or debugging MCP servers

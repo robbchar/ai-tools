@@ -2,8 +2,8 @@
 name: github
 description: >-
   GitHub workflow conventions: writing clear conventional commits, opening
-  detailed issues and PRs via the `gh` CLI, and choosing trunk-based vs
-  short-lived branch flow based on the size of the change. Use whenever the
+  detailed issues and draft PRs via the `gh` CLI, and naming short-lived
+  branches. Use whenever the
   user wants to commit, branch, push, open an issue, open a PR, or asks
   how to structure any of those. Keep it light — direct, detailed messages,
   no ceremony.
@@ -14,20 +14,10 @@ description: >-
 The point: write commits, issues, and PRs that read clearly weeks later.
 Be direct, be specific, skip the filler.
 
-## Branching — when to branch, when not
+## Branching
 
-**Trunk-based (commit straight to `main`)** when:
-- Single-file or single-concept fix.
-- Typo, doc tweak, version bump, comment, lint fix.
-- Test-only addition that doesn't change behavior.
-- Anything that takes one commit and reviews itself in 30 seconds.
-
-**Short-lived branch** when:
-- More than ~2 commits expected.
-- New feature or capability, even a small one.
-- Schema/migration change.
-- Anything that could break `main` for someone else.
-- A spec / plan task that has its own id (e.g. `T052` from `docs/PLAN.md`).
+New or unrelated work goes on a short-lived branch, small fixes included.
+Commit straight to `main` only when the user asks for it.
 
 Branch naming: `<type>/<short-slug>` — type is one of
 `feat`, `fix`, `chore`, `docs`, `refactor`, `test`. Examples:
@@ -38,7 +28,7 @@ fix/signature-verify-header-case
 chore/bump-drizzle
 ```
 
-Keep branches short-lived. Open the PR early, even as draft.
+Keep branches short-lived. Open the PR early, as a draft.
 
 ## Commits — Conventional Commits, kept honest
 
@@ -171,7 +161,7 @@ Closes #<issue-number, if any>
 Command (always use a HEREDOC for the body — preserves formatting):
 
 ```bash
-gh pr create \
+gh pr create --draft \
   --title "feat(webhook): defer fulfillment via waitUntil" \
   --body "$(cat <<'EOF'
 ## Summary
@@ -197,7 +187,7 @@ EOF
 Notes:
 - Title follows Conventional Commits, same as a commit summary.
 - If the branch isn't pushed, push it first: `git push -u origin HEAD`.
-- For draft PRs: `--draft`.
+- PRs start as drafts; mark one ready with `gh pr ready` only when asked.
 - For PRs targeting a non-default base: `--base <branch>`.
 
 ## Sanity rules

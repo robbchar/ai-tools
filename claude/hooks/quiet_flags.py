@@ -25,6 +25,8 @@ VITEST_INVOCATION_RE = re.compile(
 )
 
 GIT_LOG_RE = re.compile(r"^git\s+log\b")
+# A range or a path list is a question about specific commits: never cut it short.
+GIT_LOG_SCOPED_RE = re.compile(r"\.\.|\s--(\s|$)")
 GIT_LOG_COUNT_RE = re.compile(r"(^|\s)(-n\s*\d+|-\d+\b|--max-count(=|\s))")
 
 VITEST_SKIP_MARKERS = ("--reporter", "--version", "--help")
@@ -58,7 +60,7 @@ def rewrite(command):
             return command + " --reporter=dot"
         return None
     if GIT_LOG_RE.match(command):
-        if not GIT_LOG_COUNT_RE.search(command):
+        if not GIT_LOG_COUNT_RE.search(command) and not GIT_LOG_SCOPED_RE.search(command):
             return command + " -n 30"
         return None
     return None

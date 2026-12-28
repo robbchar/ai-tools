@@ -1,7 +1,7 @@
 ---
 description: Open a GitHub issue with a clear, detailed body via `gh issue create`. Uses the `github` skill.
 argument-hint: [short title or topic]
-model: claude-haiku-4-5-20251001
+model: haiku
 ---
 
 # issue
@@ -15,8 +15,7 @@ detailed, no filler.
    - Ensure `gh` is installed and authenticated (`gh auth status`).
    - Confirm we're in a repo with a GitHub remote (`gh repo view`).
 2. **Gather context.** If the user gave a short title or topic, expand it.
-   Read `docs/STORIES.md`, `docs/PLAN.md`, or `docs/SPEC.md` if the topic
-   maps to one of them — link the story or task id in the body.
+   Read the project docs or ticket it maps to, and link it in the body.
 3. **Draft per the `github` skill issue template:**
    - **Context** — where it came from, why it matters, links.
    - **What we want** — the concrete change or behavior.
