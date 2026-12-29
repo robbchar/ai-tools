@@ -35,7 +35,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 
    Put **no reviewer names** in the brief: an auditor that knows who raised a finding judges the reviewer instead of the claim. Give the brief and the instructions in `adversary-prompt.md` to one fresh general-purpose subagent, along with the cold tree and a scratch directory for experiments. Past about 12 entries, use two: one for the F entries and their fixes, one for the D entries and new findings.
 
-   **Hand over the repros.** The auditor can't read a finder's scratch directory. Read each repro file yourself first. Copy it into the auditor's scratch directory as `F<n>-<name>` only if it touches nothing but the code under review; otherwise leave it out and say in that entry that no repro was supplied.
+   **Hand over the repros.** The auditor can't read a finder's scratch directory. Read each repro file yourself first. Copy it into the auditor's scratch directory as `F<n>-<name>`, with any path to the finder's own folders changed to the cold tree or the auditor's scratch directory. Copy it only if it then touches nothing but the code under review; otherwise leave it out and say in that entry that no repro was supplied.
 6. **Reconcile.** For every entry the auditor moved (refuted, re-rated, revived, fix rejected, or new), check it yourself at the reviewed commit and cite `file:line` before accepting. Auditors are confidently wrong too. Where you disagree with the auditor, keep your ruling and note the dissent.
 7. **Report**, then remove the worktree. Post or fix nothing until the user picks the items.
 
