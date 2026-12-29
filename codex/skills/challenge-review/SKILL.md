@@ -1,6 +1,6 @@
 ---
 name: challenge-review
-description: Use when a review of a diff, branch or PR has produced findings (from a code review, $test-review, a teammate or any reviewer) that need checking before they are posted or fixed, or when a single review pass may have missed failure paths, data exposure or permission problems.
+description: Use when a review of a diff, branch or PR has produced findings (from a code review, $test-review, a teammate or any reviewer) that need checking before they are posted or fixed, or when a single review pass may have missed failure paths, data exposure, permission problems or operational limits (timeouts, payload size, cold starts, scale).
 ---
 
 # Challenge review (Codex)

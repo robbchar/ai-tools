@@ -19,7 +19,7 @@ One command for the whole review flow. `/code-review`, `/test-review`, `/drift-c
 | `standard` | `/code-review`, `/test-review`, cold pass, and `/drift-check` when step 3 says so | `xhigh` | audit only |
 | `deep` | `/code-review`, `/test-review`, cold pass, `/drift-check` | `xhigh` | focus passes and audit |
 
-`quick` suits a small, obvious change; `standard` anything complex; `deep` changes to auth, permissions, money, infrastructure, or anything that removes behavior.
+`quick` suits a small, obvious change; `standard` anything complex; `deep` changes to auth, permissions, money or infrastructure, new or changed service endpoints and jobs, or anything that removes behavior.
 
 Never run `/code-review` at `max` or `ultra` unless the user asks for it.
 
@@ -28,7 +28,7 @@ Never run `/code-review` at `max` or `ultra` unless the user asks for it.
 The sibling skills live next to this one: `<this skill's folder>/../<name>/SKILL.md`.
 
 1. **Resolve the target.** Record the base and head commits. For a PR, fetch its head (`gh pr view <N> --json headRefOid,baseRefName`). Read the project's CLAUDE.md for paths that must never be read, and pass them to every subagent below.
-2. **Make one read-only checkout:** a detached worktree of the head in a scratch directory. `/drift-check`, the focus passes and the auditor all read it. `/test-review` and the cold pass each get their own, because they edit code while they run.
+2. **Make one read-only checkout:** a detached worktree of the head in a scratch directory. `/drift-check`, the auditor and the focus passes other than `operations` all read it. `/test-review`, the cold pass and `operations` each get their own, because they run or edit code.
 
    Also make a new **run folder** in the scratch directory, `full-review-<short head>`, with a suffix if that name is taken. Keep `notes.md` in it: the target, base and head, level, off-limits paths, every checkout and scratch directory, each reviewer's status, and the step you are on. Update it as you go. No subagent is told about this folder. **If the conversation is compacted, read `notes.md` and every report it lists before going on**; a summary drops evidence.
 3. **Decide on `/drift-check`** (`standard` only). Run it when the diff touches `.github/workflows/`, or when `python3 -I <drift-check folder>/removed_names.py --tree <checkout> --base <base>`, with the project's off-limits paths as `--exclude`, reports any name with remaining mentions.

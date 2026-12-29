@@ -1,6 +1,6 @@
 ---
 name: challenge-review
-description: Use when a review of a diff, branch or PR has produced findings (from /code-review, /test-review, a teammate or any reviewer) that need checking before they are posted or fixed, or when a single review pass may have missed failure paths, data exposure or permission problems.
+description: Use when a review of a diff, branch or PR has produced findings (from /code-review, /test-review, a teammate or any reviewer) that need checking before they are posted or fixed, or when a single review pass may have missed failure paths, data exposure, permission problems or operational limits (timeouts, payload size, cold starts, scale).
 ---
 
 # Challenge review
@@ -11,7 +11,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 
 ## Arguments
 
-`/challenge-review [target] [lenses]`. Target is a PR number, branch or `base..head` range, as for `/code-review`. Lenses is a comma list from `failure-paths`, `data-exposure`, `permissions`; the default is all three, and `none` skips the focus passes. The findings to challenge are the ones already in this conversation (earlier `/code-review`, `/test-review` or pasted review output), or files named by the user or `/full-review`. Where a finding is in both, the file is the full version.
+`/challenge-review [target] [lenses]`. Target is a PR number, branch or `base..head` range, as for `/code-review`. Lenses is a comma list from `failure-paths`, `data-exposure`, `permissions`, `operations`; the default is all four, and `none` skips the focus passes. The findings to challenge are the ones already in this conversation (earlier `/code-review`, `/test-review` or pasted review output), or files named by the user or `/full-review`. Where a finding is in both, the file is the full version.
 
 ## Procedure
 
@@ -21,9 +21,11 @@ A single review pass reports what it noticed first and rates findings by argumen
 
    > After your findings, add a section headed **Coverage** with one line per item you listed in step 1, stating what you checked and the outcome: "ok", or the finding it produced. Do not finish until every item has a line. An empty findings list with a complete Coverage section is a valid result.
 
+   `operations` runs code, so give it a detached worktree of its own instead of the cold tree, and a scratch directory for its inputs and repros. Tell it to install dependencies only if it has something to measure, to cap test workers at 8, and to save each repro under its finding's number and name the file.
+
    Check each ledger. A listed item with no outcome line means the pass stopped early; send it back for those items.
 4. **Consolidate.** Merge duplicates and rate on one scale: **P1** (wrong data, a security hole, an outage), **P2** (wrong behavior a user or operator will hit), **P3** (low impact), **P4** (nit). The user picks by these labels ("fix them all", "post the P1s and P2s"), so every finding gets one.
-   - **Evidence bar:** a P1 or P2 needs an executed repro (the command and what it printed) or a break no test caught. Without one, cap it at P3 and tag it *unverified*.
+   - **Evidence bar:** a P1 or P2 needs an executed repro (the command and what it printed) or a break no test caught. Without one, cap it at P3 and tag it *unverified*. A synthetic input measured over a limit is an executed repro if real data is confirmed to reach that size. If the real size is unknown, or the figure is an estimate, cap it at P3 *unverified* and name the size to check.
    - A break no test caught is never rated below P3.
    - Two sources agreeing counts as corroboration only if neither could see the other's output.
    - Save the list as `findings.md`, with each entry's number, source, level and evidence, in a folder that no subagent is given (`/full-review`'s run folder if there is one). If the conversation is compacted, read it, the brief and the auditor's reply again before going on.
@@ -38,7 +40,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 
    **Hand over the repros.** The auditor can't read a finder's scratch directory. Read each repro file yourself first. Copy it into the auditor's scratch directory as `<entry ID>-<name>`, with any path to the finder's own folders changed to the cold tree or the auditor's scratch directory. Copy it only if it then touches nothing but the code under review; otherwise leave it out and say in that entry that no repro was supplied. One that edits files, installs anything or needs dependencies runs against a copy of the code in the auditor's scratch directory, never the cold tree.
 6. **Reconcile.** For every entry the auditor moved (refuted, re-rated, revived, fix rejected, or new), check it yourself at the reviewed commit and cite `file:line` before accepting. Auditors are confidently wrong too. Where you disagree with the auditor, keep your ruling and note the dissent.
-7. **Report**, then remove the worktree. Post or fix nothing until the user picks the items.
+7. **Report**, then remove the worktrees you made. Post or fix nothing until the user picks the items.
 
 ## Report
 

@@ -93,9 +93,9 @@ Runs the review flow in one command: the finders in parallel (`/test-review`, `/
 |---|---|---|
 | `quick` | a small, obvious change: `/code-review` (medium), then the audit | ~200–250k tokens, ~15–20 min |
 | `standard` (default) | anything complex: `/code-review` at xhigh, `/test-review`, the cold pass, and `/drift-check` when the diff removes or renames something or touches workflows | ~500–600k tokens, ~30–35 min |
-| `deep` | auth, permissions, money, infrastructure or removals: also `/drift-check` every time and the three focus passes | ~850k+ tokens, ~35–45 min |
+| `deep` | auth, permissions, money, infrastructure, service endpoints and jobs, or removals: also `/drift-check` every time and the four focus passes | ~1M+ tokens, ~35–45 min |
 
-The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
+The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens, and the operations pass 110–155k. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
 
 ---
 
@@ -132,7 +132,7 @@ For a project that sets `autoMemoryDirectory`, append `--dir <absolute path>` af
 
 Hardens the findings a review has produced before anything is posted or fixed:
 
-- **Focus passes**, one subagent each for failure paths, data exposure and permissions. Each must list every item in scope (each operation, sink or API call) and give an outcome for every one, so it can't stop after its first few finds.
+- **Focus passes**, one subagent each for failure paths, data exposure, permissions, and operations (limits, scale, cold starts, and routes that disagree about shared data). Each must list every item in scope (each operation, sink or API call) and give an outcome for every one, so it can't stop after its first few finds.
 - **One scale**: every finding is labeled P1 (wrong data, a security hole, an outage), P2 (wrong behavior a user or operator will hit), P3 (low impact) or P4 (nit). `/test-review` and `/drift-check` rate on it too.
 - **An evidence bar**: a P1 or P2 finding needs a repro that was actually run, or a code change no test caught. Otherwise it's capped at P3 and tagged unverified.
 - **An audit round**: a fresh subagent gets the findings numbered, with no reviewer names, and confirms or refutes each one, checks each proposed fix, and reconsiders dismissed findings. Repro files the finders saved are read, then handed to it.
@@ -140,7 +140,7 @@ Hardens the findings a review has produced before anything is posted or fixed:
 Every subagent works in a scratch worktree, so it can't read plans or notes left in your own tree.
 
 ```
-/challenge-review [PR number | branch | base..head] [failure-paths,data-exposure,permissions | none]
+/challenge-review [PR number | branch | base..head] [failure-paths,data-exposure,permissions,operations | none]
 ```
 
 ---
