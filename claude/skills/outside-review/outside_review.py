@@ -325,8 +325,8 @@ def sandbox_args(work: Path, project: Project, bus: bool) -> list[str]:
         args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
     for name in ("passwd", "group", "hosts"):
         args += ["--ro-bind", str(work / "etc" / name), f"/etc/{name}"]
-    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--proc", "/proc",
-             "--ro-bind", os.devnull, "/proc/cmdline", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", str(work / "home"), HOME, "--bind", str(work / "repo"), REPO,
+    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--proc", "/proc",  # masking part of /proc would stop a CLI's own sandbox
+             "--dev", "/dev", "--tmpfs", "/tmp", "--bind", str(work / "home"), HOME, "--bind", str(work / "repo"), REPO,
              "--bind", str(work / "scratch"), SCRATCH, "--chdir", REPO]
     if bus:
         args += ["--ro-bind", str(work / "bus"), BUS]

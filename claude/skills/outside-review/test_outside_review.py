@@ -397,7 +397,7 @@ case $1 in
   leak) prove "$@"; env > /review/scratch/F1.txt; echo "key $API_KEY, $API_KEY_2"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
   look) prove "$@"
         { env; cat /etc/passwd /etc/group /etc/hosts /proc/sys/kernel/hostname; } > /review/scratch/identity
-        cat /proc/1/cmdline /proc/cmdline /proc/self/mountinfo > /review/scratch/proc
+        cat /proc/1/cmdline /proc/self/mountinfo > /review/scratch/proc
         { readlink /proc/self/fd/0; cut -d' ' -f6 /proc/self/stat; ls /etc; } > /review/scratch/process
         ls / /home > /review/scratch/ls; cat "$CANARY" > /review/scratch/canary 2>/dev/null
         cat /proc/self/mounts > /review/scratch/mounts
@@ -573,7 +573,7 @@ def test_sandbox_hides_the_host(source, tmp_path, enable, home, monkeypatch):
     for private in (pwd.getpwuid(os.getuid()).pw_name, os.uname().nodename, "unrelated-value"):
         assert private not in identity
     seen = (scratch / "proc").read_text()
-    assert str(tmp_path / "out") not in seen and Path("/proc/cmdline").read_text().strip() not in seen
+    assert str(tmp_path / "out") not in seen
     stdin, session, *etc = (scratch / "process").read_text().split()
     assert stdin == "/dev/null" and session != "0"
     assert set(etc) <= {"alternatives", "ca-certificates", "group", "hosts", "ld.so.cache", "localtime",
@@ -714,6 +714,13 @@ def test_scratch_links_and_pipes_are_not_saved(source, tmp_path, enable, home):
     saved = tmp_path / "out/scratch"
     assert (saved / "ok/f").read_text() == "x\n"
     assert not os.path.lexists(saved / "link") and not (saved / "pipe").exists()
+
+
+@needs_sandbox
+def test_a_cli_can_start_its_own_sandbox(source, tmp_path, enable):
+    enable(project={"setup": ["bwrap --unshare-all --ro-bind / / --proc /proc true"]})
+    result = run_main(source, tmp_path / "out")
+    assert result["setup"] == "ok", (tmp_path / "out/setup.log").read_text()
 
 
 def script(source: Source, out: Path, **env: str) -> subprocess.Popen:
