@@ -16,9 +16,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import IO
 
 DEFAULT_CONFIG = "~/.config/ai-tools/outside-review.json"
 DEFAULT_EXCLUDES = (".env*", "*.tfvars", "*.pem", "*.key", "*.parquet", "*.csv", "*.jsonl")
@@ -32,7 +33,7 @@ SECRETS = {
     "a Stripe live key": rb"\b[rs]k_live_[A-Za-z0-9]{20}",
     "a Google API key": rb"\bAIza[\w-]{35}",
     "an Anthropic key": rb"\bsk-ant-[\w-]{20}",
-    "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]*[A-Za-z0-9]{20}",
+    "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}",
 }
 COLD_PROMPT = Path(__file__).resolve().parent.parent / "full-review/cold-prompt.md"
 SETUP_MINUTES = 10
@@ -40,6 +41,8 @@ HOME = "/home/reviewer"
 REPO, SCRATCH, BUS = "/review/repo", "/review/scratch", "/run/review-bus"
 PROBE = ".probe"
 END = "END OF REVIEW"
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+MAX_SAVED_FILE = 50_000_000
 
 
 class DidNotRun(Exception):
@@ -51,7 +54,8 @@ def git_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
            for key, value in (("NAME", "review"), ("EMAIL", "review@example.invalid"), ("DATE", "946684800 +0000"))}
-    return env | who | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return env | who | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+                        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull}
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -153,8 +157,9 @@ def parse_reviewer(name: str, value: object) -> Reviewer:
 
 def main_checkout(repo: Path) -> Path:
     """The main checkout's folder, the same for every worktree of a repo."""
-    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(os.fsdecode(common.rstrip(b"\n"))).resolve().parent
+    raw = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = Path(os.fsdecode(raw.rstrip(b"\n"))).resolve()
+    return common.parent if common.name == ".git" else common
 
 
 def load_project(config: Path, repo: Path) -> Project | None:
@@ -170,6 +175,8 @@ def load_project(config: Path, repo: Path) -> Project | None:
     reviewers = Section(top.take("reviewers"), "reviewers").values
     projects = Section(top.take("projects"), "projects").values
     top.done()
+    if not all(Path(k).expanduser().is_absolute() for k in projects):
+        raise DidNotRun("config: projects need absolute paths")
     entry = next((v for k, v in projects.items() if Path(k).expanduser().resolve() == checkout), None)
     if entry is None:
         return None
@@ -207,7 +214,8 @@ def pathspecs(pattern: str) -> list[str]:
 
 def tree(repo: Path, commit: str, *specs: str) -> Tree:
     empty = git(repo, "hash-object", "-t", "tree", os.devnull).decode().strip()
-    raw = git(repo, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", empty, commit, "--", *specs)
+    raw = git(repo, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev",
+              "--ignore-submodules=none", empty, commit, "--", *specs)
     fields = os.fsdecode(raw).split("\0")[:-1]
     return {path: (meta.split()[1], meta.split()[3]) for meta, path in zip(fields[::2], fields[1::2])}
 
@@ -221,11 +229,13 @@ def resolve_commit(repo: Path, name: str) -> str:
 
 def find_secret(data: bytes) -> str | None:
     """The kind of secret in the data. Never the match itself."""
+    data = data.replace(b"\0", b"")  # so UTF-16 text is searched too
     return next((kind for kind, pattern in SECRETS.items() if re.search(pattern, data)), None)
 
 
 def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: Path) -> Copy:
     """A fresh repo at dest with two commits, base and change, holding only what may be sent."""
+    repo = Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel").rstrip(b"\n")))  # patterns start at the root
     specs = {p: pathspecs(p) for p in (*DEFAULT_EXCLUDES, *patterns)}
     commits = [resolve_commit(repo, c) for c in (base, head)]
     everything = [tree(repo, c) for c in commits]
@@ -234,7 +244,7 @@ def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: 
             for c in commits]
     before, after = everything
     changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
-    omitted = sorted(changed - kept[0].keys() - kept[1].keys())
+    omitted = sorted(p for p in changed if any(p in full and p not in part for full, part in zip(everything, kept)))
     if kept[0] == kept[1]:
         raise DidNotRun("every changed file was left out" if omitted else "the commits have the same files")
     unmatched = [p for p in patterns
@@ -301,12 +311,9 @@ class Result:
 
 # --- sandbox ----------------------------------------------------------------
 
-def sandbox_args(work: Path, scratch: Path, project: Project, bus: bool) -> list[str]:
-    """bwrap and its flags. The command sees /usr, a few /etc files, the copy, scratch and an empty home."""
-    bwrap = shutil.which("bwrap")  # an absolute path, since the sandbox's PATH holds folders from the config
-    if not bwrap:
-        raise DidNotRun("bwrap is not installed")
-    args = [bwrap, "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--hostname", "review",
+def sandbox_args(work: Path, project: Project, bus: bool) -> list[str]:
+    """bwrap's flags. The command sees /usr, a few /etc files, the copy, scratch and an empty home."""
+    args = ["--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--hostname", "review",
             "--ro-bind", "/usr", "/usr"]
     for folder in ("/bin", "/sbin", "/lib", "/lib64"):
         if os.path.islink(folder):
@@ -318,9 +325,9 @@ def sandbox_args(work: Path, scratch: Path, project: Project, bus: bool) -> list
         args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
     for name in ("passwd", "group", "hosts"):
         args += ["--ro-bind", str(work / "etc" / name), f"/etc/{name}"]
-    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--proc", "/proc", "--dev", "/dev",
-             "--tmpfs", "/tmp", "--bind", str(work / "home"), HOME, "--bind", str(work / "repo"), REPO,
-             "--bind", str(scratch), SCRATCH, "--chdir", REPO]
+    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--proc", "/proc",
+             "--ro-bind", os.devnull, "/proc/cmdline", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", str(work / "home"), HOME, "--bind", str(work / "repo"), REPO,
+             "--bind", str(work / "scratch"), SCRATCH, "--chdir", REPO]
     if bus:
         args += ["--ro-bind", str(work / "bus"), BUS]
     for p in (*project.ro_binds, *project.reviewer.ro_binds):
@@ -328,13 +335,22 @@ def sandbox_args(work: Path, scratch: Path, project: Project, bus: bool) -> list
     return args
 
 
+def run_sandboxed(args: Sequence[str], command: Sequence[str], env: Mapping[str, str], timeout: float | None = None,
+                  **output: IO[bytes] | int) -> subprocess.CompletedProcess[bytes]:
+    """Run a command in bwrap, or stop. There is no unsandboxed fallback."""
+    bwrap = shutil.which("bwrap")  # looked up here: the sandbox's own PATH holds folders from the config
+    if not bwrap:
+        raise DidNotRun("bwrap is not installed")
+    return subprocess.run([bwrap, *args, *command], env=env, timeout=timeout, stdin=subprocess.DEVNULL, **output)
+
+
 def sandbox_env(project: Project, extra: Mapping[str, str] | None = None) -> dict[str, str]:
     path = ":".join((*project.path, *project.reviewer.path, "/usr/bin"))
     return {"PATH": path, "HOME": HOME, "USER": "reviewer", "LANG": "C.UTF-8", "TERM": "dumb"} | dict(extra or {})
 
 
-def prepare(work: Path, scratch: Path, reviewer: Reviewer) -> None:
-    for folder in (work / "etc", work / "home", work / "repo", work / "bus", scratch):
+def prepare(work: Path, reviewer: Reviewer) -> None:
+    for folder in (work / "etc", work / "home", work / "repo", work / "bus", work / "scratch"):
         folder.mkdir(exist_ok=True)
     uid, gid = os.getuid(), os.getgid()
     (work / "etc/passwd").write_text(f"reviewer:x:{uid}:{gid}::{HOME}:/bin/sh\n")
@@ -348,13 +364,11 @@ def prepare(work: Path, scratch: Path, reviewer: Reviewer) -> None:
 
 
 def check_sandbox(args: Sequence[str], env: Mapping[str, str], command: str) -> None:
-    """Stop unless bwrap works and the CLI exists inside it. There is no unsandboxed fallback."""
-    r = subprocess.run([*args, "/usr/bin/true"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    """Stop unless bwrap works and the CLI exists inside it."""
+    r = run_sandboxed(args, ["/usr/bin/true"], env, capture_output=True)
     if r.returncode:
-        raise DidNotRun(f"bwrap can't start a sandbox: {r.stderr.strip()}")
-    r = subprocess.run([*args, "sh", "-c", 'command -v "$1"', "sh", command], env=env, capture_output=True,
-                       stdin=subprocess.DEVNULL)
-    if r.returncode:
+        raise DidNotRun(f"bwrap can't start a sandbox: {r.stderr.decode(errors='replace').strip()}")
+    if run_sandboxed(args, ["sh", "-c", 'command -v "$1"', "sh", command], env, capture_output=True).returncode:
         raise DidNotRun(f"{command} isn't available inside the sandbox")
 
 
@@ -390,8 +404,8 @@ def run_setup(args: Sequence[str], project: Project, log: Path) -> str:
             output.write(f"$ {command}\n".encode())
             output.flush()
             try:
-                r = subprocess.run([*args, "sh", "-c", command], env=sandbox_env(project), stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=output, timeout=max(1, deadline - time.monotonic()))
+                r = run_sandboxed(args, ["sh", "-c", command], sandbox_env(project),
+                                  max(1, deadline - time.monotonic()), stdout=output, stderr=output)
             except subprocess.TimeoutExpired:
                 output.write(f"stopped after {SETUP_MINUTES} minutes\n".encode())
                 return "failed"
@@ -445,19 +459,43 @@ def split_end(reply: str) -> tuple[str, bool]:
 # --- run --------------------------------------------------------------------
 
 def remove(folder: Path) -> None:
-    """Delete a folder even if something in it is read-only, as package caches are."""
-    for root, folders, _ in os.walk(folder):
-        for path in (os.path.join(root, name) for name in folders):
-            if not os.path.islink(path):
-                os.chmod(path, 0o700)
-    shutil.rmtree(folder, ignore_errors=True)
+    """Delete a folder, even with read-only or very deep folders in it."""
+    for command in (["/bin/chmod", "-R", "u+rwx"], ["/bin/rm", "-rf"]):
+        subprocess.run([*command, "--", str(folder)], stderr=subprocess.DEVNULL, start_new_session=True)
     if folder.exists():
         print(f"couldn't remove {folder}", file=sys.stderr)
 
 
+@contextlib.contextmanager
+def stops(how: int) -> Iterator[None]:
+    """Hold back stop signals (SIG_BLOCK) or let them through (SIG_UNBLOCK) for a while."""
+    before = signal.pthread_sigmask(how, STOPS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> None:
+    """Copy out the repro files. Links, pipes and huge files are left behind."""
+    def unwanted(folder: str, names: list[str]) -> list[str]:
+        found = {name: os.lstat(os.path.join(folder, name)) for name in names}
+        return [name for name, s in found.items()
+                if not stat.S_ISDIR(s.st_mode) and not (stat.S_ISREG(s.st_mode) and s.st_size <= MAX_SAVED_FILE)]
+
+    def copy(source_file: str, dest_file: str) -> None:
+        Path(dest_file).write_bytes(redact(Path(source_file).read_bytes()))
+        shutil.copymode(source_file, dest_file)
+
+    try:
+        shutil.copytree(source, dest, ignore=unwanted, copy_function=copy)
+    except (OSError, RecursionError):
+        print("some scratch files couldn't be saved", file=sys.stderr)
+
+
 def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, work: Path, result: Result) -> None:
     """Copy, sandbox, set up, run and check. Fills in the result, or raises DidNotRun."""
-    reviewer, scratch = project.reviewer, out / "scratch"
+    reviewer, scratch = project.reviewer, work / "scratch"
     if sys.platform != "linux":
         raise DidNotRun("the sandbox needs Linux")
     if missing := [name for name in reviewer.pass_env if not os.environ.get(name)]:
@@ -465,13 +503,18 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
     secrets = {name: os.environ[name] for name in reviewer.pass_env}
     if kind := find_secret(project.test_notes.encode()):
         raise DidNotRun(f"test_notes looks like it holds {kind}")
-    prepare(work, scratch, reviewer)
-    args = sandbox_args(work, scratch, project, bus=False)
+    prepare(work, reviewer)
+    args = sandbox_args(work, project, bus=False)
     check_sandbox(args, sandbox_env(project), reviewer.command[0])
 
     result.base, result.head = (resolve_commit(repo, c) for c in (result.base, result.head))
     copy = build_copy(repo, result.base, result.head, [*project.exclude, *excludes], work / "repo")
     result.omitted_changed_files, result.unmatched_excludes = copy.omitted_changed_files, copy.unmatched_excludes
+
+    def redact(data: bytes) -> bytes:
+        for value in sorted(secrets.values(), key=len, reverse=True):
+            data = data.replace(value.encode(), b"[redacted]")
+        return data
 
     logs = {name: work / name for name in ("review.md", "stderr.txt", "setup.log")}
     try:
@@ -484,13 +527,12 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
             except FileExistsError as e:
                 raise DidNotRun(f"setup left a {PROBE} in scratch") from e
             command = fill_command(reviewer.command, build_prompt(project, result.setup))
-            args = sandbox_args(work, scratch, project, bus=bool(bus))
+            args = sandbox_args(work, project, bus=bool(bus))
             timed_out, code = False, 0
             with logs["review.md"].open("wb") as reply, logs["stderr.txt"].open("wb") as errors:
                 try:
-                    code = subprocess.run([*args, *command], env=sandbox_env(project, secrets | bus), stdout=reply,
-                                          stderr=errors, stdin=subprocess.DEVNULL,
-                                          timeout=reviewer.timeout_minutes * 60).returncode
+                    code = run_sandboxed(args, command, sandbox_env(project, secrets | bus),
+                                         reviewer.timeout_minutes * 60, stdout=reply, stderr=errors).returncode
                 except subprocess.TimeoutExpired:
                     timed_out = True
         text, result.reply_complete = split_end(logs["review.md"].read_text(errors="replace"))
@@ -500,10 +542,8 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
     finally:
         for name, log in logs.items():
             if log.exists():
-                data = log.read_bytes()
-                for value in secrets.values():
-                    data = data.replace(value.encode(), b"[redacted]")
-                (out / name).write_bytes(data)
+                (out / name).write_bytes(redact(log.read_bytes()))
+        save_scratch(scratch, out / "scratch", redact)
 
     if timed_out:
         raise DidNotRun(f"no finished reply after {reviewer.timeout_minutes} minutes")
@@ -529,32 +569,37 @@ def main(argv: Sequence[str]) -> int:
         parser.error(f"--out must be a new or empty folder: {out}")
     out.mkdir(parents=True, exist_ok=True)
     result = Result(args.base, args.head, str(out / "scratch"))
-    try:
-        project = load_project(args.config, args.repo)
-        if project is None:
-            result.status, result.reason = "off", "off for this project"
-        else:
-            result.reviewer = project.reviewer.name
-            work = Path(tempfile.mkdtemp(prefix="outside-review-"))
-            try:
-                review(project, args.repo, args.exclude, out, work, result)
-            finally:
-                remove(work)
-    except DidNotRun as e:
-        result.reason = str(e)
-    result.write(out)
-    print(f"{result.status}: {result.reason}" if result.reason else result.status)
+    with stops(signal.SIG_BLOCK):  # so a stop can interrupt the review, but not the cleanup
+        try:
+            project = load_project(args.config, args.repo)
+            if project is None:
+                result.status, result.reason = "off", "off for this project"
+            else:
+                result.reviewer = project.reviewer.name
+                work = Path(tempfile.mkdtemp(prefix="outside-review-"))
+                try:
+                    with stops(signal.SIG_UNBLOCK):
+                        review(project, args.repo, args.exclude, out, work, result)
+                finally:
+                    remove(work)
+        except DidNotRun as e:
+            result.reason = str(e)
+        except (OSError, ValueError, RuntimeError) as e:
+            result.reason = f"{type(e).__name__}: {e}"
+        result.write(out)
+        print(f"{result.status}: {result.reason}" if result.reason else result.status)
     return 0
 
 
 def exit_on(signum: int, _frame: object) -> None:
     """Turn a stop signal into an exit, so the cleanup runs. A second one can't interrupt it."""
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for s in STOPS:
         signal.signal(s, signal.SIG_IGN)
     sys.exit(128 + signum)
 
 
 if __name__ == "__main__":
-    for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for stop in STOPS:
         signal.signal(stop, exit_on)
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main(sys.argv[1:]))

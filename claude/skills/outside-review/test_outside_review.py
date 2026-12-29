@@ -127,6 +127,7 @@ def test_symlinked_config_path_matches(source, tmp_path, home):
     ({"ro_binds": ["{home}/.."]}, {}, "ro_binds"),
     ({"ro_binds": ["/does/not/exist"]}, {}, "ro_binds"),
     ({"path": ["bin"]}, {}, "path"),
+    ({}, {"home_files": {".": ""}}, "directory"),
 ])
 def test_bad_config_did_not_run(source, tmp_path, home, project, changes, key):
     project = json.loads(json.dumps(project).replace("{home}", str(home)))
@@ -141,6 +142,18 @@ def test_malformed_config_did_not_run(source, tmp_path, home, text):
     write_config(home, source.path).write_text(text)
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "config" in result["reason"]
+
+
+def test_relative_project_path_did_not_run(source, tmp_path, home, monkeypatch):
+    monkeypatch.chdir(source.path)
+    write_config(home, Path("."))
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "absolute" in result["reason"]
+
+
+def test_bare_repo_is_its_own_project(source, tmp_path):
+    git(tmp_path, "clone", "-q", "--bare", str(source.path), str(tmp_path / "bare.git"))
+    assert ov.main_checkout(tmp_path / "bare.git") == tmp_path / "bare.git"
 
 
 def test_example_config_is_valid_once_filled_in(source, tmp_path):
@@ -258,6 +271,25 @@ def test_unmatched_patterns_are_reported(source, tmp_path):
     assert copy.unmatched_excludes == ["app.p", "nothing/**", "*.md"]
 
 
+def test_submodule_settings_cannot_hide_a_change(source, tmp_path):
+    write(source.path, {".gitmodules": '[submodule "v"]\n path = v\n url = ./v\n ignore = all\n'})
+    for commit in (source.base, source.head):
+        git(source.path, "update-index", "--add", "--cacheinfo", f"160000,{commit},v")
+        source.commits = [*getattr(source, "commits", []), git(source.path, "commit-tree", "-m", "x", git(source.path, "write-tree"))]
+    source.base, source.head = source.commits
+    with pytest.raises(ov.DidNotRun, match="left out"):
+        copy_of(source, tmp_path)
+
+
+def test_file_replaced_by_a_submodule_is_reported(source, tmp_path):
+    source.base = source.commit({"lib": "a file"})
+    git(source.path, "rm", "-q", "lib")
+    git(source.path, "update-index", "--add", "--cacheinfo", f"160000,{source.base},lib")
+    git(source.path, "commit", "-q", "-m", "submodule")
+    source.head = git(source.path, "rev-parse", "HEAD")
+    assert copy_of(source, tmp_path)[1].omitted_changed_files == ["lib"]
+
+
 def test_all_changes_omitted_did_not_run(source, tmp_path):
     with pytest.raises(ov.DidNotRun, match="left out"):
         copy_of(source, tmp_path, "app.py")
@@ -302,6 +334,13 @@ def test_find_secret_allows_lookalikes(text):
     assert ov.find_secret(text.encode()) is None
 
 
+def test_find_secret_reads_utf_16_and_stays_fast():
+    assert ov.find_secret(TOKENS["GitHub"].encode("utf-16"))
+    start = time.monotonic()
+    assert ov.find_secret(b"sk-" * 40_000) is None
+    assert time.monotonic() - start < 5
+
+
 @pytest.mark.parametrize("where", ["base", "head"])
 def test_secret_in_either_commit_stops(source, tmp_path, where):
     token = TOKENS["GitHub"]
@@ -312,13 +351,18 @@ def test_secret_in_either_commit_stops(source, tmp_path, where):
     assert "conf.py" in str(stop.value) and token not in str(stop.value)
 
 
-def test_user_git_config_is_ignored(source, tmp_path, home):
+def test_user_git_config_is_ignored(source, tmp_path, home, monkeypatch):
     hooks, template = tmp_path / "hooks", tmp_path / "template"
     write(hooks, {"post-checkout": f"#!/bin/sh\ntouch {tmp_path}/hook-ran\n"})
     (hooks / "post-checkout").chmod(0o755)
     write(template, {"from-template": "x"})
     (home / ".gitconfig").write_text(f"[core]\n hooksPath = {hooks}\n[init]\n templateDir = {template}\n")
+    write(home, {".config/git/attributes": "*.py text eol=crlf\n"})
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("GIT_DIR", "/nonexistent")
     dest, _ = copy_of(source, tmp_path)
+    assert (dest / "app.py").read_bytes() == b"x = 2\n"
+    monkeypatch.delenv("GIT_DIR")
     assert not (tmp_path / "hook-ran").exists() and not (dest / ".git/from-template").exists()
 
 
@@ -344,16 +388,19 @@ case $1 in
   wrong-hash) echo 0000 > /review/scratch/.probe.sha256; printf '%s\nEND OF REVIEW\n' "$finding" ;;
   linked-hash) prove "$@"; mv /review/scratch/.probe.sha256 /review/scratch/real
                ln -s real /review/scratch/.probe.sha256; printf '%s\nEND OF REVIEW\n' "$finding" ;;
+  fifo-hash) mkfifo /review/scratch/.probe.sha256; printf '%s\nEND OF REVIEW\n' "$finding" ;;
   cut-off) prove "$@"; echo "$finding, END OF REVIEW is not the last line"; echo 'P2 app' ;;
   empty) prove "$@"; echo 'some detail' >&2; exit 3 ;;
   error) echo 'Error: quota exceeded' ;;
   hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
         (sleep NAP &); sleep NAP ;;
-  leak) prove "$@"; echo "key $API_KEY"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
+  leak) prove "$@"; env > /review/scratch/F1.txt; echo "key $API_KEY, $API_KEY_2"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
   look) prove "$@"
         { env; cat /etc/passwd /etc/group /etc/hosts /proc/sys/kernel/hostname; } > /review/scratch/identity
+        cat /proc/1/cmdline /proc/cmdline /proc/self/mountinfo > /review/scratch/proc
+        { readlink /proc/self/fd/0; cut -d' ' -f6 /proc/self/stat; ls /etc; } > /review/scratch/process
         ls / /home > /review/scratch/ls; cat "$CANARY" > /review/scratch/canary 2>/dev/null
-        grep ' /usr ' /proc/self/mounts > /review/scratch/usr-mount
+        cat /proc/self/mounts > /review/scratch/mounts
         cp ~/from-setup ~/.fake/login /review/scratch/ 2>/dev/null
         git -C /review/repo log --format=%s > /review/scratch/log; printf 'looked\nEND OF REVIEW\n' ;;
 esac
@@ -396,6 +443,7 @@ def leftovers(tmp_path: Path) -> list[str]:
     ("denied", "incomplete", False, True),
     ("wrong-hash", "incomplete", False, True),
     ("linked-hash", "incomplete", False, True),
+    ("fifo-hash", "incomplete", False, True),
     ("cut-off", "incomplete", True, False),
     ("error", "incomplete", False, False),
     ("empty", "did_not_run", True, False),
@@ -432,7 +480,7 @@ def test_stopping_the_script_cleans_up(source, tmp_path, enable, stop):
     script = subprocess.Popen([sys.executable, ov.__file__, "--repo", source.path, "--base", source.base,
                                "--head", source.head, "--out", out], stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 20
-    while not (out / "scratch/started").exists():
+    while not list((tmp_path / "tmp").glob("*/scratch/started")):
         assert time.monotonic() < deadline and script.poll() is None
         time.sleep(0.05)
     assert len(leftovers(tmp_path)) >= 3
@@ -504,6 +552,11 @@ def test_other_systems_did_not_run(source, tmp_path, enable, monkeypatch):
     assert result["status"] == "did_not_run" and "Linux" in result["reason"]
 
 
+def read_only(scratch: Path) -> set[str]:
+    mounts = (line.split() for line in (scratch / "mounts").read_text().splitlines())
+    return {fields[1] for fields in mounts if fields[3].split(",")[0] == "ro"}
+
+
 @needs_sandbox
 def test_sandbox_hides_the_host(source, tmp_path, enable, home, monkeypatch):
     write(home, {"canary": "CANARY"})
@@ -512,13 +565,19 @@ def test_sandbox_hides_the_host(source, tmp_path, enable, home, monkeypatch):
     enable("look", pass_env=["CANARY"], home_files={".fake/login": "logged-in"})
     scratch = tmp_path / "out/scratch"
     assert run_main(source, tmp_path / "out")["status"] == "ran"
-    assert (scratch / "canary").read_text() == "" and " ro," in (scratch / "usr-mount").read_text()
+    assert (scratch / "canary").read_text() == "" and read_only(scratch) >= {"/usr", str(tmp_path / "bin")}
     assert (scratch / "login").read_text() == "logged-in" and (scratch / "login").stat().st_mode & 0o777 == 0o600
     seen = set((scratch / "ls").read_text().split()) - {"/:", "/home:"}
     assert seen <= {"bin", "dev", "etc", "home", "lib", "lib64", "proc", "review", "run", "sbin", "tmp", "usr", "reviewer"}
     identity = (scratch / "identity").read_text().replace(str(tmp_path), "")  # ro_binds keep their own path
     for private in (pwd.getpwuid(os.getuid()).pw_name, os.uname().nodename, "unrelated-value"):
         assert private not in identity
+    seen = (scratch / "proc").read_text()
+    assert str(tmp_path / "out") not in seen and Path("/proc/cmdline").read_text().strip() not in seen
+    stdin, session, *etc = (scratch / "process").read_text().split()
+    assert stdin == "/dev/null" and session != "0"
+    assert set(etc) <= {"alternatives", "ca-certificates", "group", "hosts", "ld.so.cache", "localtime",
+                        "nsswitch.conf", "passwd", "pki", "resolv.conf", "ssl"}
     assert (scratch / "log").read_text() == "change\nbase\n"
 
 
@@ -562,6 +621,7 @@ exec sleep {nap(tmp_path)}
     setup, cli = ((tmp_path / "out/scratch" / name).read_text() for name in ("from-setup", "identity"))
     assert "DBUS" not in setup and "review-bus" not in setup
     assert "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/review-bus/bus" in cli
+    assert "/run/review-bus" in read_only(tmp_path / "out/scratch")
     assert leftovers(tmp_path) == []
 
 
@@ -587,14 +647,15 @@ def test_failed_setup_still_reviews(source, tmp_path, enable):
 @needs_sandbox
 def test_pass_env_value_is_redacted(source, tmp_path, enable, monkeypatch):
     monkeypatch.setenv("API_KEY", "s3cret-value")
-    enable("leak", {"setup": ["echo s3cret-value"]}, pass_env=["API_KEY"])
+    monkeypatch.setenv("API_KEY_2", "s3cret-value-and-more")
+    enable("leak", {"setup": ["echo s3cret-value"]}, pass_env=["API_KEY", "API_KEY_2"])
     commands = []
     real = subprocess.run
     monkeypatch.setattr(ov.subprocess, "run", lambda args, **kw: commands.append(args) or real(args, **kw))
     assert run_main(source, tmp_path / "out")["status"] == "ran"
-    for name in ("review.md", "stderr.txt", "setup.log"):
+    for name in ("review.md", "stderr.txt", "setup.log", "scratch/F1.txt"):
         text = (tmp_path / "out" / name).read_text()
-        assert "s3cret-value" not in text and "[redacted]" in text
+        assert "s3cret-value" not in text and "-and-more" not in text and "[redacted]" in text
     reviews = [c for c in commands if "fakecli" in c and "leak" in c]
     assert len(reviews) == 1 and "s3cret-value" not in str(reviews)
 
@@ -619,3 +680,90 @@ def test_secret_in_test_notes_stops(source, tmp_path, enable):
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "test_notes" in result["reason"]
     assert not (tmp_path / "out/scratch/prompt.txt").exists()
+
+
+@needs_sandbox
+def test_repo_subfolder_reviews_the_whole_repo(source, tmp_path, enable):
+    source.base = source.commit({"pkg/private/data.txt": "TOPSECRET", "pkg/a.py": "1\n"})
+    source.head = source.commit({"pkg/a.py": "2\n", "app.py": "x = 5\n"})
+    enable("look", {"exclude": ["pkg/private/**"], "setup": ["cp -r /review/repo /review/scratch/seen"]}, pass_env=[])
+    result = run_main(source, tmp_path / "out", repo=source.path / "pkg")
+    seen = tmp_path / "out/scratch/seen"
+    assert (seen / "app.py").exists() and (seen / "pkg/a.py").exists() and not (seen / "pkg/private").exists()
+    assert result["omitted_changed_files"] == [] and result["unmatched_excludes"] == []
+
+
+@needs_sandbox
+def test_project_ro_binds_and_path_are_used(source, tmp_path, enable):
+    enable(project={"ro_binds": [str(tmp_path / "bin")], "path": [str(tmp_path / "bin")]}, ro_binds=[], path=[])
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+
+
+@needs_sandbox
+def test_deep_folders_are_cleaned_up(source, tmp_path, enable):
+    name = "d" * 200
+    enable(project={"setup": [f"cd ~; for i in $(seq 60); do mkdir {name}; cd {name}; done"]})
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+def test_scratch_links_and_pipes_are_not_saved(source, tmp_path, enable, home):
+    enable(project={"setup": [f"cd /review/scratch; ln -s {home} link; mkfifo pipe; mkdir ok; echo x > ok/f"]})
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    saved = tmp_path / "out/scratch"
+    assert (saved / "ok/f").read_text() == "x\n"
+    assert not os.path.lexists(saved / "link") and not (saved / "pipe").exists()
+
+
+def script(source: Source, out: Path, **env: str) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, ov.__file__, "--repo", source.path, "--base", source.base, "--head",
+                             source.head, "--out", out], env=os.environ | env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+
+
+@needs_sandbox
+@pytest.mark.parametrize("behavior", ["ok", "hang"])
+def test_a_stop_during_cleanup_still_cleans_up(source, tmp_path, enable, behavior):
+    enable(behavior, {"setup": ["cd ~; mkdir many; cd many; seq 30000 | xargs touch"]})
+    run = script(source, tmp_path / "out")
+    deadline = time.monotonic() + 30
+    if behavior == "hang":
+        while not list((tmp_path / "tmp").glob("*/scratch/started")):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        run.send_signal(signal.SIGTERM)
+    while not (tmp_path / "out/review.md").exists():
+        assert time.monotonic() < deadline and run.poll() is None
+        time.sleep(0.002)
+    for _ in range(5):
+        run.send_signal(signal.SIGTERM)
+        time.sleep(0.005)
+    run.communicate(timeout=30)
+    assert leftovers(tmp_path) == []
+    assert (tmp_path / "out/result.json").exists() or run.returncode == 128 + signal.SIGTERM
+
+
+def test_missing_git_did_not_run(source, tmp_path, enable, monkeypatch):
+    enable()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "git" in result["reason"]
+
+
+@needs_sandbox
+def test_undecodable_file_name_is_reported(source, tmp_path, enable):
+    enable()
+    (source.path / os.fsdecode(b"bad\xff.txt")).write_text(TOKENS["npm"])
+    source.head = source.commit({})
+    run = script(source, tmp_path / "out", PYTHONUTF8="1")
+    output, errors = run.communicate(timeout=30)
+    assert run.returncode == 0 and "npm token" in output, errors
+
+
+@needs_sandbox
+def test_unusable_prompt_did_not_run(source, tmp_path, enable):
+    enable(project={"test_notes": "a\0b"})
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "null" in result["reason"]
+    assert leftovers(tmp_path) == []
