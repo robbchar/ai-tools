@@ -83,7 +83,7 @@ A full review is `/code-review`, `/test-review`, `/drift-check` and a cold pass,
 
 ##### `full-review`
 
-Runs the review flow in one command: the finders in parallel (`/test-review`, `/drift-check` and a cold pass as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. The cold pass is a fresh reviewer that gets one prompt, [cold-prompt.md](claude/skills/full-review/cold-prompt.md): find what breaks, and prove it by running the code. Every finding is labeled P1–P4 (see `challenge-review`), and it ends with a fix list grouped by those labels, so you can answer "fix them all" or "post the P1s and P2s". It changes nothing until you pick.
+Runs the review flow in one command: the finders in parallel (`/test-review`, `/drift-check` and a cold pass as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. The cold pass is a fresh reviewer that gets one prompt, [cold-prompt.md](claude/skills/full-review/cold-prompt.md): find what breaks, and prove it by running the code. Every finding is labeled P1–P4 (see `challenge-review`), and it ends with a fix list grouped by those labels, so you can answer "fix them all" or "post the P1s and P2s". It changes nothing until you pick. Every report is saved to a scratch folder as it's written, so a compaction in the middle of a long review doesn't lose findings.
 
 ```
 /full-review [PR number | branch | base..head] [quick | standard | deep]
