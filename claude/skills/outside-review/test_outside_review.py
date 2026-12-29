@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -142,6 +143,16 @@ def test_malformed_config_did_not_run(source, tmp_path, home, text):
     assert result["status"] == "did_not_run" and "config" in result["reason"]
 
 
+def test_example_config_is_valid_once_filled_in(source, tmp_path):
+    example = Path(ov.__file__).with_name("config.example.json").read_text()
+    (tmp_path / "node/bin").mkdir(parents=True)
+    filled = example.replace("<gemini model>", "some-model").replace("/abs/path/to/node/install", str(tmp_path / "node"))
+    config = tmp_path / "config.json"
+    config.write_text(filled.replace("/abs/path/to/main/checkout", str(source.path)))
+    project = ov.load_project(config, source.path)
+    assert project and project.reviewer.command[0] == "agy"
+
+
 def test_nonempty_out_exits_2(source, tmp_path):
     write(tmp_path / "out", {"keep.txt": "mine"})
     with pytest.raises(SystemExit) as stop:
@@ -200,9 +211,10 @@ def test_untracked_and_uncommitted_work_is_not_copied(source, tmp_path):
 
 
 def test_exclusions_apply_to_both_commits(source, tmp_path):
-    source.base = source.commit({"data/gone.txt": "GONE", "data/moved.txt": "MOVED", "data/old.txt": "OLD"})
+    source.base = source.commit({"data/gone.txt": "GONE", "data/moved.txt": "MOVED", "data/old.txt": "OLD",
+                                 "public.py": "deleted, but not left out"})
     source.head = source.commit({"moved.txt": "now public", "data/new.txt": "NEW", "app.py": "x = 3\n"},
-                                delete=("data/gone.txt", "data/moved.txt"))
+                                delete=("data/gone.txt", "data/moved.txt", "public.py"))
     dest, copy = copy_of(source, tmp_path, "data/**")
     everything = stored(dest)
     for content in (b"GONE", b"MOVED", b"OLD", b"NEW"):
@@ -336,21 +348,26 @@ case $1 in
   empty) prove "$@"; echo 'some detail' >&2; exit 3 ;;
   error) echo 'Error: quota exceeded' ;;
   hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
-        (sleep 3133731337 &); sleep 3133731337 ;;
+        (sleep NAP &); sleep NAP ;;
   leak) prove "$@"; echo "key $API_KEY"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
   look) prove "$@"
         { env; cat /etc/passwd /etc/group /etc/hosts /proc/sys/kernel/hostname; } > /review/scratch/identity
         ls / /home > /review/scratch/ls; cat "$CANARY" > /review/scratch/canary 2>/dev/null
-        touch /usr/x 2>/dev/null && touch /review/scratch/usr-writable
+        grep ' /usr ' /proc/self/mounts > /review/scratch/usr-mount
         cp ~/from-setup ~/.fake/login /review/scratch/ 2>/dev/null
         git -C /review/repo log --format=%s > /review/scratch/log; printf 'looked\nEND OF REVIEW\n' ;;
 esac
 """
 
 
+def nap(tmp_path: Path) -> str:
+    """A sleep length only this test uses, so its processes can be told from another run's."""
+    return str(10**9 + zlib.crc32(str(tmp_path).encode()))
+
+
 @pytest.fixture
 def enable(source, tmp_path, home):
-    write(tmp_path, {"bin/fakecli": FAKE_CLI})
+    write(tmp_path, {"bin/fakecli": FAKE_CLI.replace("NAP", nap(tmp_path))})
     (tmp_path / "bin/fakecli").chmod(0o755)
 
     def configure(behavior: str = "ok", project: dict | None = None, **changes) -> None:
@@ -368,7 +385,7 @@ def leftovers(tmp_path: Path) -> list[str]:
             line = proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
         except OSError:
             continue
-        if "3133731337" in line or f"{tmp_path}/tmp/" in line:
+        if f"sleep {nap(tmp_path)}" in line or f"{tmp_path}/tmp/" in line:
             found.append(line)
     return found
 
@@ -495,8 +512,8 @@ def test_sandbox_hides_the_host(source, tmp_path, enable, home, monkeypatch):
     enable("look", pass_env=["CANARY"], home_files={".fake/login": "logged-in"})
     scratch = tmp_path / "out/scratch"
     assert run_main(source, tmp_path / "out")["status"] == "ran"
-    assert (scratch / "canary").read_text() == "" and not (scratch / "usr-writable").exists()
-    assert (scratch / "login").read_text() == "logged-in"
+    assert (scratch / "canary").read_text() == "" and " ro," in (scratch / "usr-mount").read_text()
+    assert (scratch / "login").read_text() == "logged-in" and (scratch / "login").stat().st_mode & 0o777 == 0o600
     seen = set((scratch / "ls").read_text().split()) - {"/:", "/home:"}
     assert seen <= {"bin", "dev", "etc", "home", "lib", "lib64", "proc", "review", "run", "sbin", "tmp", "usr", "reviewer"}
     identity = (scratch / "identity").read_text().replace(str(tmp_path), "")  # ro_binds keep their own path
@@ -516,6 +533,36 @@ def test_setup_shares_home_but_not_secrets(source, tmp_path, enable, monkeypatch
     assert "HOME=/home/reviewer" in from_setup
     assert "API_KEY" not in from_setup and "DBUS" not in from_setup
     assert "hello" in (tmp_path / "out/setup.log").read_text()
+
+
+@needs_sandbox
+def test_slow_setup_is_stopped(source, tmp_path, enable, monkeypatch):
+    monkeypatch.setattr(ov, "SETUP_MINUTES", 0.01)
+    enable(project={"setup": [f"sleep {nap(tmp_path)}"]})
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "failed")
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+def test_keyring_is_filtered_and_kept_from_setup(source, tmp_path, enable, monkeypatch):
+    write(tmp_path, {"tools/xdg-dbus-proxy": f"""#!/bin/sh
+echo "$@" > {tmp_path}/proxy-args
+echo x > /proc/self/fd/"${{1#--fd=}}"
+exec sleep {nap(tmp_path)}
+"""})
+    (tmp_path / "tools/xdg-dbus-proxy").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/tools:{os.environ['PATH']}")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/host-bus")
+    monkeypatch.setenv("CANARY", "/none")
+    enable("look", {"setup": ["env > ~/from-setup; ls /run >> ~/from-setup"]},
+           dbus_talk=["org.example.Keyring"], pass_env=["CANARY"])
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert (tmp_path / "proxy-args").read_text().split()[-2:] == ["--filter", "--talk=org.example.Keyring"]
+    setup, cli = ((tmp_path / "out/scratch" / name).read_text() for name in ("from-setup", "identity"))
+    assert "DBUS" not in setup and "review-bus" not in setup
+    assert "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/review-bus/bus" in cli
+    assert leftovers(tmp_path) == []
 
 
 @needs_sandbox
