@@ -77,13 +77,13 @@ Opens a terminal at the directory Claude is working in: a band above the prompt 
 
 Personal skills for Claude Code. Install one by copying or symlinking its folder into `~/.claude/skills/`; it then runs as `/<name>`. To run them from Codex, see [codex/README.md](codex/README.md).
 
-A full review is `/code-review`, `/test-review` and `/drift-check`, then `/challenge-review` over what they found. `/full-review` runs that flow in one command.
+A full review is `/code-review`, `/test-review`, `/drift-check` and a cold pass, then `/challenge-review` over what they found. `/full-review` runs that flow in one command.
 
 ---
 
 ##### `full-review`
 
-Runs the review flow in one command: the finders in parallel (`/test-review` and `/drift-check` as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. Every finding is labeled P1–P4 (see `challenge-review`), and it ends with a fix list grouped by those labels, so you can answer "fix them all" or "post the P1s and P2s". It changes nothing until you pick.
+Runs the review flow in one command: the finders in parallel (`/test-review`, `/drift-check` and a cold pass as background subagents while `/code-review` runs), then `/challenge-review` over everything they found. The cold pass is a fresh reviewer that gets one prompt, [cold-prompt.md](claude/skills/full-review/cold-prompt.md): find what breaks, and prove it by running the code. Every finding is labeled P1–P4 (see `challenge-review`), and it ends with a fix list grouped by those labels, so you can answer "fix them all" or "post the P1s and P2s". It changes nothing until you pick.
 
 ```
 /full-review [PR number | branch | base..head] [quick | standard | deep]
@@ -92,10 +92,10 @@ Runs the review flow in one command: the finders in parallel (`/test-review` and
 | Level | Runs | Roughly |
 |---|---|---|
 | `quick` | a small, obvious change: `/code-review` (medium), then the audit | ~200–250k tokens, ~15–20 min |
-| `standard` (default) | anything complex: `/code-review` at xhigh, `/test-review`, and `/drift-check` when the diff removes or renames something or touches workflows | ~400–450k tokens, ~30–35 min |
-| `deep` | auth, permissions, money, infrastructure or removals: also `/drift-check` every time and the three focus passes | ~750k+ tokens, ~35–45 min |
+| `standard` (default) | anything complex: `/code-review` at xhigh, `/test-review`, the cold pass, and `/drift-check` when the diff removes or renames something or touches workflows | ~500–600k tokens, ~30–35 min |
+| `deep` | auth, permissions, money, infrastructure or removals: also `/drift-check` every time and the three focus passes | ~850k+ tokens, ~35–45 min |
 
-The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
+The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
 
 ---
 
