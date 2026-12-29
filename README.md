@@ -52,7 +52,7 @@ Subagent definitions that Claude hands work to; you don't call them yourself. In
 
 - **`quiet_flags.py`** (PreToolUse): adds a quiet reporter to Vitest and a 30-commit limit to a bare `git log`. Leaves ranges and path lists alone.
 - **`subagent_log.py`** (SubagentStop): logs how much each subagent returned to the parent. `subagent_report.py` summarizes the log.
-- **`precompact_summary_instructions.md`** and **`postcompact_reminder.md`**: what a compaction must keep, and what to do right after one.
+- **`precompact_summary_instructions.md`** and **`postcompact_reminder.md`**: what a compaction must keep, and what to do right after one. `test_compaction_contract.py` checks that both use the same heading and fit the 10,000-character cap on hook output.
 - **`memory_lint_hook.py`** (PostToolUse): see `memory-upkeep` below.
 
 ### Mods
