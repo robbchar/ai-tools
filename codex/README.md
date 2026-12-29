@@ -50,7 +50,7 @@ copied wrapper can't find the repo.
 server in Codex for Linear tickets in ready-check. Claude Code isn't needed.
 
 **Permissions:** the skills write to `.git` (scratch worktrees), use the network
-(`gh`, test-review's and the cold pass's dependency installs) and run tests. Codex's default sandbox
+(`gh`, test-review's, the cold pass's and the operations pass's dependency installs) and run tests. Codex's default sandbox
 will ask before these. Choose your own sandbox settings; the wrappers don't
 change them.
 

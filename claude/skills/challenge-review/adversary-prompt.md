@@ -8,7 +8,7 @@ D (dismissed): STAYS DISMISSED, or REVIVED at <level>.
 
 NEW: anything every earlier reviewer missed, in the F format. Start from the "Not probed" lists at the end of the brief before searching cold.
 
-An entry tagged unverified is yours to settle: run a repro in <scratch dir> and report what printed. That lifts or confirms its cap. An entry backed by a break no test caught is evidence, not opinion: to lower it, name the test that catches the break.
+An entry tagged unverified is yours to settle: run a repro in <scratch dir> and report what printed. That lifts or confirms its cap. The exception is "breaks at <size>": a synthetic run confirms only the breaking point. Raise it only if the code, or a recorded measurement of deployed data, shows that real data gets that big. Refute it only if the breaking point is wrong or a cap keeps data below it. Otherwise it stays P3 *unverified*. An entry backed by a break no test caught is evidence, not opinion: to lower it, name the test that catches the break.
 
 A supplied repro (`F<n>-…` or `D<n>-…` in <scratch dir>) is a claim too. Read it before you run it, check that it tests what the finding says, and write your own if it doesn't.
 
