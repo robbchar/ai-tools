@@ -22,6 +22,14 @@ Codex scans skill folders several levels deep and follows symlinks, so a link
 would register the Claude skill a second time under the same name, and `$name`
 only works when exactly one skill has that name.
 
+## Ground rules
+
+- Nothing under `claude/` changes to suit Codex. Differences go in the wrappers.
+  An earlier version edited the Claude skills instead, and that changed how they
+  behave in Claude.
+- Improvements to any file are welcome, from anyone. Say in the PR what the change
+  does and why it's worth making.
+
 ## Install (macOS or Linux)
 
 Set `AI_TOOLS` to wherever you want the clone, and keep it there: the links
