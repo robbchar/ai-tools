@@ -12,5 +12,5 @@ This is the Claude Code skill of the same name, run in Codex.
 
 | The Claude skill says | Do this in Codex |
 | --- | --- |
-| Findings from `/code-review` or `/test-review` | Findings from any review in this conversation, including `$review-agent` and `$test-review` runs. |
+| Findings from `/code-review` or `/test-review` | Findings from any review in this conversation, including `$review-agent` and `$test-review` runs, and from the report files `$full-review` lists. |
 | `diff-reviewer`, a general-purpose subagent, or a fresh subagent | `spawn_agent` with `fork_context: false`. The focus passes and the auditor must not see this conversation. |
