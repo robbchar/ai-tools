@@ -16,6 +16,7 @@ This is the Claude Code skill of the same name, run in Codex.
 | (that spawn fails) | If `reasoning_effort` is rejected, spawn it without one. If the child reports that `$review-agent` isn't available, spawn it again with this message instead: `Review only <base>..<head> and the code around it in <read-only checkout>. Check correctness, caller and data contracts, blast radius and missing tests. Return concrete failure scenarios with path:line, severity and evidence; no findings is valid. Never read <off-limits paths>. Change nothing.` The report header names the route and effort that ran. |
 | `/code-review` at `max` or `ultra` | Only when the user asks. |
 | `/test-review`, `/drift-check`, `/challenge-review`, or a sibling at `<this skill's folder>/../<name>/SKILL.md` | The Codex skills `$test-review`, `$drift-check` and `$challenge-review`, at `<repo>/codex/skills/<name>/SKILL.md`. Start each finder's message with its `$name`. |
+| The cold pass, as a `diff-reviewer` subagent | `spawn_agent` with `agent_type: "default"`, `fork_context: false` and the filled-in `<repo>/claude/skills/full-review/cold-prompt.md` as its whole message. |
 | `<drift-check folder>` | `<repo>/claude/skills/drift-check/` |
 | The project's CLAUDE.md | AGENTS.md and CLAUDE.md, whichever exist. Pass the off-limits paths from both. |
 | General-purpose subagents | `spawn_agent` with `fork_context: false`, so they don't see this conversation. |
