@@ -136,7 +136,6 @@ The example's other settings:
 - **Some desktop services**, such as D-Bus, through Linux's abstract sockets, which come with the network.
 - **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access.
 - **`pass_env` values and `ro_binds` folders**, by design. `ro_binds` refuses your home folder itself, but a folder inside it shows its full path, username included.
-
 - **Basic facts about the machine**, such as the kernel's boot options, which can include a disk ID. Hiding them would stop `agy`'s own sandbox from starting.
 
 Your username, hostname and project path are otherwise hidden, unless your `TMPDIR` is inside your home folder.
