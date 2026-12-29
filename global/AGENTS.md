@@ -22,12 +22,20 @@ Senior full-stack developer, frontend-leaning: React, TypeScript, Tailwind, Radi
   - Map each clause of the ticket's plan item for this PR to the diff; list any clause not done, and why, in the PR body.
   - After every merge of the base branch, re-run the search for any name the PR removes or renames, across code, tests and docs (`/drift-check` does this).
   - For each doc edit, check the rendered Markdown and point each factual sentence at the code that backs it.
+- Keep PRs small: aim for under 400 changed lines, 1,000 at most. Count
+  everything a person has to review, tests included; skip generated files
+  (lockfiles, codegen, snapshots, vendored code).
+- Plan the split before coding. If a plan won't fit, propose a series of PRs
+  that each work on their own.
+- Going over is fine for project scaffolding, mechanical renames or moves, and
+  large deletions. Say why in the PR body.
 
 ## Code
 
 - Idiomatic, strongly typed TS: infer obvious types; `unknown` over `any`.
 - Use sound design principles and established patterns (SOLID, GoF, loose coupling, composition over inheritance) where they solve a problem the code has now. Name the pattern when you use one. No abstraction on speculation.
-- Use the typescript-best-practices skill only when it doesn't add noise.
+- TS: no `enum` (string-literal unions or `as const` objects); model state as discriminated unions with an exhaustive `switch`; return a `Result` for expected failures and throw for bugs; explicit return types on exports; no floating promises; validate external data at the boundary, never cast it.
+- A class that gets logged or serialized defines `toString()` and `toJSON()`.
 - Comments: 1–2 terse lines, no prose, no references to anything outside the repo.
 
 ## Tests

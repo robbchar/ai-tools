@@ -43,8 +43,7 @@ Subagent definitions that Claude hands work to; you don't call them yourself. In
 
 ### Commands
 
-- **`/git-commit`**, **`/git-issue`**, **`/git-pr`**, **`/git-remote`**: commit, open an issue, open a draft PR, or create the GitHub remote, following the `github` skill.
-- **`/quick-fix`**: a small, obvious fix without a planning round.
+- **`/git-remote`**: creates the GitHub remote, once the repo has a real README, license and contributing guide.
 
 ### Hooks
 
@@ -191,8 +190,7 @@ Run it after `/code-review`, which looks for bugs in the code rather than gaps i
 - **`design-aesthetic`**: my UI preferences: density, motion, color, components.
 - **`firebase`**: rules for the shared Firebase project my personal apps live in.
 - **`github`**: commit, branch, issue and PR conventions.
-- **`security-web`**: security review for React/Vite, Firebase and MySQL.
-- **`typescript-best-practices`**: TypeScript idioms and templates.
+- **`security-web`**: security traps specific to React/Vite, Firebase and MySQL.
 
 ---
 

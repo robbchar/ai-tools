@@ -149,7 +149,7 @@ to discussions or email if relevant.
 
 ### Optional but encouraged
 
-- `.github/pull_request_template.md` mirroring the `/git-pr` body
+- `.github/pull_request_template.md` mirroring the `github` skill's PR
   template (Summary / Why / How to verify / Risk).
 - A `CODE_OF_CONDUCT.md` if the project expects outside contributors —
   the Contributor Covenant is the standard pick. Skip if it would just
@@ -196,5 +196,4 @@ Report:
 - Files created (README, CONTRIBUTING, SECURITY, LICENSE,
   `.github/ISSUE_TEMPLATE/*`, optional extras).
 - Anything skipped and why.
-- Suggested next: `/git-pr` once the first feature branch is ready,
-  or `/git-issue` to file the first piece of work.
+- Suggested next: a first issue, or a draft PR once a feature branch is ready.
