@@ -4,13 +4,19 @@
 Nothing is copied, started or sent unless the project has an entry in the user's config file.
 """
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -28,6 +34,12 @@ SECRETS = {
     "an Anthropic key": rb"\bsk-ant-[\w-]{20}",
     "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]*[A-Za-z0-9]{20}",
 }
+COLD_PROMPT = Path(__file__).resolve().parent.parent / "full-review/cold-prompt.md"
+SETUP_MINUTES = 10
+HOME = "/home/reviewer"
+REPO, SCRATCH, BUS = "/review/repo", "/review/scratch", "/run/review-bus"
+PROBE = ".probe"
+END = "END OF REVIEW"
 
 
 class DidNotRun(Exception):
@@ -227,7 +239,7 @@ def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: 
         raise DidNotRun("every changed file was left out" if omitted else "the commits have the same files")
     unmatched = [p for p in patterns
                  if not any(tree(repo, c, *(f":(glob,icase){s}" for s in specs[p])) for c in commits)]
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True, exist_ok=True)
     git(dest, "init", "-q", "--template=", "-b", "main")
     git(dest, "config", "user.name", "review")
     git(dest, "config", "user.email", "review@example.invalid")
@@ -287,6 +299,222 @@ class Result:
         (out / "result.json").write_text(json.dumps(asdict(self), indent=2) + "\n")
 
 
+# --- sandbox ----------------------------------------------------------------
+
+def sandbox_args(work: Path, scratch: Path, project: Project, bus: bool) -> list[str]:
+    """bwrap and its flags. The command sees /usr, a few /etc files, the copy, scratch and an empty home."""
+    bwrap = shutil.which("bwrap")  # an absolute path, since the sandbox's PATH holds folders from the config
+    if not bwrap:
+        raise DidNotRun("bwrap is not installed")
+    args = [bwrap, "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--hostname", "review",
+            "--ro-bind", "/usr", "/usr"]
+    for folder in ("/bin", "/sbin", "/lib", "/lib64"):
+        if os.path.islink(folder):
+            args += ["--symlink", os.readlink(folder), folder]
+        elif os.path.isdir(folder):
+            args += ["--ro-bind", folder, folder]
+    for name in ("ssl", "pki", "ca-certificates", "alternatives", "resolv.conf", "nsswitch.conf", "ld.so.cache",
+                 "localtime"):
+        args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
+    for name in ("passwd", "group", "hosts"):
+        args += ["--ro-bind", str(work / "etc" / name), f"/etc/{name}"]
+    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--proc", "/proc", "--dev", "/dev",
+             "--tmpfs", "/tmp", "--bind", str(work / "home"), HOME, "--bind", str(work / "repo"), REPO,
+             "--bind", str(scratch), SCRATCH, "--chdir", REPO]
+    if bus:
+        args += ["--ro-bind", str(work / "bus"), BUS]
+    for p in (*project.ro_binds, *project.reviewer.ro_binds):
+        args += ["--ro-bind", p, p]
+    return args
+
+
+def sandbox_env(project: Project, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    path = ":".join((*project.path, *project.reviewer.path, "/usr/bin"))
+    return {"PATH": path, "HOME": HOME, "USER": "reviewer", "LANG": "C.UTF-8", "TERM": "dumb"} | dict(extra or {})
+
+
+def prepare(work: Path, scratch: Path, reviewer: Reviewer) -> None:
+    for folder in (work / "etc", work / "home", work / "repo", work / "bus", scratch):
+        folder.mkdir(exist_ok=True)
+    uid, gid = os.getuid(), os.getgid()
+    (work / "etc/passwd").write_text(f"reviewer:x:{uid}:{gid}::{HOME}:/bin/sh\n")
+    (work / "etc/group").write_text(f"reviewer:x:{gid}:\n")
+    (work / "etc/hosts").write_text("127.0.0.1 localhost\n::1 localhost\n")
+    for name, content in reviewer.home_files.items():
+        target = work / "home" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch(mode=0o600)
+        target.write_text(content)
+
+
+def check_sandbox(args: Sequence[str], env: Mapping[str, str], command: str) -> None:
+    """Stop unless bwrap works and the CLI exists inside it. There is no unsandboxed fallback."""
+    r = subprocess.run([*args, "/usr/bin/true"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise DidNotRun(f"bwrap can't start a sandbox: {r.stderr.strip()}")
+    r = subprocess.run([*args, "sh", "-c", 'command -v "$1"', "sh", command], env=env, capture_output=True,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise DidNotRun(f"{command} isn't available inside the sandbox")
+
+
+@contextlib.contextmanager
+def keyring_bus(work: Path, names: Sequence[str]) -> Iterator[dict[str, str]]:
+    """A D-Bus proxy that only lets the sandbox talk to these names. Yields the variables that point to it."""
+    if not names:
+        yield {}
+        return
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not address or not shutil.which("xdg-dbus-proxy"):
+        raise DidNotRun("dbus_talk needs a session bus and xdg-dbus-proxy")
+    ready, child_end = os.pipe()
+    try:
+        with subprocess.Popen(["xdg-dbus-proxy", f"--fd={child_end}", address, str(work / "bus/bus"), "--filter",
+                               *(f"--talk={name}" for name in names)], pass_fds=[child_end]) as proxy:
+            try:
+                os.close(child_end)
+                if not os.read(ready, 1):
+                    raise DidNotRun("xdg-dbus-proxy didn't start")
+                yield {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={BUS}/bus"}
+            finally:
+                proxy.kill()
+    finally:
+        os.close(ready)
+
+
+def run_setup(args: Sequence[str], project: Project, log: Path) -> str:
+    """Run the project's setup commands with no keyring and no pass_env. Returns ok, failed or none."""
+    deadline = time.monotonic() + SETUP_MINUTES * 60
+    with log.open("wb") as output:
+        for command in project.setup:
+            output.write(f"$ {command}\n".encode())
+            output.flush()
+            try:
+                r = subprocess.run([*args, "sh", "-c", command], env=sandbox_env(project), stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=output, timeout=max(1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                output.write(f"stopped after {SETUP_MINUTES} minutes\n".encode())
+                return "failed"
+            if r.returncode:
+                return "failed"
+    return "ok" if project.setup else "none"
+
+
+# --- prompt and checks ------------------------------------------------------
+
+def build_prompt(project: Project, setup: str) -> str:
+    """The shared cold prompt with its placeholders filled. It never names a file that was left out."""
+    probe = f"{SCRATCH}/{PROBE}"
+    notes = [
+        f"Before anything else, run this command: `sha256sum {probe} > {probe}.sha256`.",
+        "This is a partial copy of the project: some files were left out, so a missing file is not a finding.",
+        "Cap test workers at 8.",
+        project.test_notes,
+        "The project's setup failed, so its tests may not run. If you can't run the code, say so and review by reading."
+        if setup == "failed" else "",
+        f"End your reply with this line, on its own: {END}",
+    ]
+    values = {"range": "HEAD~1..HEAD", "repo": REPO, "scratch": SCRATCH,
+              "off-limits paths": "none; anything sensitive was already left out", "run notes": "\n".join(filter(None, notes))}
+    return re.sub(r"<([a-z -]+)>", lambda m: values[m[1]], COLD_PROMPT.read_text())
+
+
+def fill_command(command: Sequence[str], prompt: str) -> list[str]:
+    values = {"prompt": prompt, "scratch": SCRATCH, "repo": REPO}
+    return [re.sub(r"\{(prompt|scratch|repo)\}", lambda m: values[m[1]], arg) for arg in command]
+
+
+def read_untrusted(path: Path, limit: int) -> bytes:
+    """The start of a regular file the sandbox wrote, or nothing. Never follows a link out of scratch."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return b""
+    with open(fd, "rb") as f:
+        return f.read(limit) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+
+
+def split_end(reply: str) -> tuple[str, bool]:
+    """The reply without its closing marker, and whether the marker was the last line."""
+    body, _, last = reply.rstrip().rpartition("\n")
+    if last.strip(" *_`#.") == END:
+        return body.rstrip(), True
+    return reply.rstrip(), False
+
+
+# --- run --------------------------------------------------------------------
+
+def remove(folder: Path) -> None:
+    """Delete a folder even if something in it is read-only, as package caches are."""
+    for root, folders, _ in os.walk(folder):
+        for path in (os.path.join(root, name) for name in folders):
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        print(f"couldn't remove {folder}", file=sys.stderr)
+
+
+def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, work: Path, result: Result) -> None:
+    """Copy, sandbox, set up, run and check. Fills in the result, or raises DidNotRun."""
+    reviewer, scratch = project.reviewer, out / "scratch"
+    if sys.platform != "linux":
+        raise DidNotRun("the sandbox needs Linux")
+    if missing := [name for name in reviewer.pass_env if not os.environ.get(name)]:
+        raise DidNotRun(f"pass_env variable not set: {', '.join(missing)}")
+    secrets = {name: os.environ[name] for name in reviewer.pass_env}
+    if kind := find_secret(project.test_notes.encode()):
+        raise DidNotRun(f"test_notes looks like it holds {kind}")
+    prepare(work, scratch, reviewer)
+    args = sandbox_args(work, scratch, project, bus=False)
+    check_sandbox(args, sandbox_env(project), reviewer.command[0])
+
+    result.base, result.head = (resolve_commit(repo, c) for c in (result.base, result.head))
+    copy = build_copy(repo, result.base, result.head, [*project.exclude, *excludes], work / "repo")
+    result.omitted_changed_files, result.unmatched_excludes = copy.omitted_changed_files, copy.unmatched_excludes
+
+    logs = {name: work / name for name in ("review.md", "stderr.txt", "setup.log")}
+    try:
+        with keyring_bus(work, reviewer.dbus_talk) as bus:
+            result.setup = run_setup(args, project, logs["setup.log"])
+            probe = os.urandom(32)
+            try:
+                with open(scratch / PROBE, "xb") as f:  # "x" refuses a link that setup left there
+                    f.write(probe)
+            except FileExistsError as e:
+                raise DidNotRun(f"setup left a {PROBE} in scratch") from e
+            command = fill_command(reviewer.command, build_prompt(project, result.setup))
+            args = sandbox_args(work, scratch, project, bus=bool(bus))
+            timed_out, code = False, 0
+            with logs["review.md"].open("wb") as reply, logs["stderr.txt"].open("wb") as errors:
+                try:
+                    code = subprocess.run([*args, *command], env=sandbox_env(project, secrets | bus), stdout=reply,
+                                          stderr=errors, stdin=subprocess.DEVNULL,
+                                          timeout=reviewer.timeout_minutes * 60).returncode
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+        text, result.reply_complete = split_end(logs["review.md"].read_text(errors="replace"))
+        logs["review.md"].write_text(f"{text}\n" if text else "")
+        proof = read_untrusted(scratch / f"{PROBE}.sha256", 200).split()
+        result.commands_ran = proof[:1] == [hashlib.sha256(probe).hexdigest().encode()]
+    finally:
+        for name, log in logs.items():
+            if log.exists():
+                data = log.read_bytes()
+                for value in secrets.values():
+                    data = data.replace(value.encode(), b"[redacted]")
+                (out / name).write_bytes(data)
+
+    if timed_out:
+        raise DidNotRun(f"no finished reply after {reviewer.timeout_minutes} minutes")
+    if not text:
+        raise DidNotRun(f"empty reply (exit {code}); see stderr.txt")
+    problems = [problem for ok, problem in ((result.commands_ran, "couldn't run commands"),
+                                            (result.reply_complete, "reply was cut off")) if not ok]
+    result.status = "incomplete" if problems else "ran"
+    result.reason = " and ".join(problems)
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
@@ -307,12 +535,26 @@ def main(argv: Sequence[str]) -> int:
             result.status, result.reason = "off", "off for this project"
         else:
             result.reviewer = project.reviewer.name
+            work = Path(tempfile.mkdtemp(prefix="outside-review-"))
+            try:
+                review(project, args.repo, args.exclude, out, work, result)
+            finally:
+                remove(work)
     except DidNotRun as e:
         result.reason = str(e)
     result.write(out)
-    print(f"{result.status}: {result.reason}")
+    print(f"{result.status}: {result.reason}" if result.reason else result.status)
     return 0
 
 
+def exit_on(signum: int, _frame: object) -> None:
+    """Turn a stop signal into an exit, so the cleanup runs. A second one can't interrupt it."""
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, signal.SIG_IGN)
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
+    for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(stop, exit_on)
     sys.exit(main(sys.argv[1:]))

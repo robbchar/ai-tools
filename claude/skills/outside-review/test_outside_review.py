@@ -1,6 +1,12 @@
 import json
 import os
+import pwd
+import re
+import shutil
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -302,3 +308,267 @@ def test_user_git_config_is_ignored(source, tmp_path, home):
     (home / ".gitconfig").write_text(f"[core]\n hooksPath = {hooks}\n[init]\n templateDir = {template}\n")
     dest, _ = copy_of(source, tmp_path)
     assert not (tmp_path / "hook-ran").exists() and not (dest / ".git/from-template").exists()
+
+
+# --- sandbox, run and status ------------------------------------------------
+
+def sandbox_works() -> bool:
+    try:
+        return subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+needs_sandbox = pytest.mark.skipif(not sandbox_works(), reason="bwrap can't run here")
+
+# Runs inside the sandbox in place of a vendor's CLI: fakecli <behavior> <prompt>
+FAKE_CLI = r"""#!/bin/sh
+printf %s "$2" > /review/scratch/prompt.txt
+prove() { sh -c "$(printf %s "$2" | grep -o 'sha256sum [^`]*')"; }
+finding='P1 app.py:1 is wrong'
+case $1 in
+  ok) prove "$@"; printf '%s\n\n**END OF REVIEW**\n' "$finding" ;;
+  denied) printf 'No findings.\nEND OF REVIEW\n' ;;
+  wrong-hash) echo 0000 > /review/scratch/.probe.sha256; printf '%s\nEND OF REVIEW\n' "$finding" ;;
+  linked-hash) prove "$@"; mv /review/scratch/.probe.sha256 /review/scratch/real
+               ln -s real /review/scratch/.probe.sha256; printf '%s\nEND OF REVIEW\n' "$finding" ;;
+  cut-off) prove "$@"; echo "$finding, END OF REVIEW is not the last line"; echo 'P2 app' ;;
+  empty) prove "$@"; echo 'some detail' >&2; exit 3 ;;
+  error) echo 'Error: quota exceeded' ;;
+  hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
+        (sleep 3133731337 &); sleep 3133731337 ;;
+  leak) prove "$@"; echo "key $API_KEY"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
+  look) prove "$@"
+        { env; cat /etc/passwd /etc/group /etc/hosts /proc/sys/kernel/hostname; } > /review/scratch/identity
+        ls / /home > /review/scratch/ls; cat "$CANARY" > /review/scratch/canary 2>/dev/null
+        touch /usr/x 2>/dev/null && touch /review/scratch/usr-writable
+        cp ~/from-setup ~/.fake/login /review/scratch/ 2>/dev/null
+        git -C /review/repo log --format=%s > /review/scratch/log; printf 'looked\nEND OF REVIEW\n' ;;
+esac
+"""
+
+
+@pytest.fixture
+def enable(source, tmp_path, home):
+    write(tmp_path, {"bin/fakecli": FAKE_CLI})
+    (tmp_path / "bin/fakecli").chmod(0o755)
+
+    def configure(behavior: str = "ok", project: dict | None = None, **changes) -> None:
+        bin_dir = [str(tmp_path / "bin")]
+        write_config(home, source.path, project, **{
+            "command": ["fakecli", behavior, "{prompt}", "{scratch}"], "ro_binds": bin_dir, "path": bin_dir} | changes)
+    return configure
+
+
+def leftovers(tmp_path: Path) -> list[str]:
+    """Temporary folders and processes that a finished run left behind."""
+    found = os.listdir(tmp_path / "tmp")
+    for proc in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            line = proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if "3133731337" in line or f"{tmp_path}/tmp/" in line:
+            found.append(line)
+    return found
+
+
+@needs_sandbox
+@pytest.mark.parametrize("behavior, status, commands_ran, complete", [
+    ("ok", "ran", True, True),
+    ("denied", "incomplete", False, True),
+    ("wrong-hash", "incomplete", False, True),
+    ("linked-hash", "incomplete", False, True),
+    ("cut-off", "incomplete", True, False),
+    ("error", "incomplete", False, False),
+    ("empty", "did_not_run", True, False),
+])
+def test_status(source, tmp_path, enable, behavior, status, commands_ran, complete):
+    enable(behavior)
+    out = tmp_path / "out"
+    result = run_main(source, out)
+    assert (result["status"], result["commands_ran"], result["reply_complete"]) == (status, commands_ran, complete)
+    assert result["reviewer"] == "fake" and result["head"] == source.head
+    assert bool(result["reason"]) == (status != "ran")
+    assert leftovers(tmp_path) == []
+    if behavior == "ok":
+        assert (out / "review.md").read_text() == "P1 app.py:1 is wrong\n"
+    if behavior == "empty":
+        assert "exit 3" in result["reason"] and "some detail" in (out / "stderr.txt").read_text()
+
+
+@needs_sandbox
+def test_timeout_did_not_run(source, tmp_path, enable):
+    enable("hang", timeout_minutes=0.02)
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "minutes" in result["reason"]
+    assert (tmp_path / "out/scratch/started").exists()
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_stopping_the_script_cleans_up(source, tmp_path, enable, stop):
+    has_bus = shutil.which("xdg-dbus-proxy") and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    enable("hang", dbus_talk=["org.example.Nothing"] if has_bus else [])
+    out = tmp_path / "out"
+    script = subprocess.Popen([sys.executable, ov.__file__, "--repo", source.path, "--base", source.base,
+                               "--head", source.head, "--out", out], stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 20
+    while not (out / "scratch/started").exists():
+        assert time.monotonic() < deadline and script.poll() is None
+        time.sleep(0.05)
+    assert len(leftovers(tmp_path)) >= 3
+    script.send_signal(stop)
+    assert script.wait(20) != 0
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+def test_missing_cli_did_not_run(source, tmp_path, enable):
+    enable(command=["nosuchcli", "{prompt}"])
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "nosuchcli" in result["reason"]
+
+
+def only_these_tools(tmp_path: Path, monkeypatch, *names: str) -> Path:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in names:
+        (tools / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv("PATH", str(tools))
+    return tools
+
+
+@needs_sandbox
+def test_missing_proxy_did_not_run(source, tmp_path, enable, monkeypatch):
+    enable(dbus_talk=["org.freedesktop.secrets"])
+    only_these_tools(tmp_path, monkeypatch, "git", "bwrap")
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "xdg-dbus-proxy" in result["reason"]
+    assert not (tmp_path / "out/scratch/prompt.txt").exists()
+
+
+@needs_sandbox
+def test_missing_pass_env_did_not_run(source, tmp_path, enable, monkeypatch):
+    monkeypatch.delenv("API_KEY", raising=False)
+    enable(pass_env=["API_KEY"])
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "API_KEY" in result["reason"]
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_no_bwrap_never_runs_unsandboxed(source, tmp_path, enable, monkeypatch, broken):
+    marker = tmp_path / "setup-ran"
+    enable(project={"setup": [f"touch {marker}"]})
+    tools = only_these_tools(tmp_path, monkeypatch, "git", "sh", "touch")
+    if broken:
+        write(tools, {"bwrap": "#!/bin/sh\necho 'no user namespaces' >&2\nexit 1\n"})
+        (tools / "bwrap").chmod(0o755)
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "bwrap" in result["reason"]
+    assert result["commands_ran"] is None
+    assert not marker.exists() and not (tmp_path / "out/scratch/prompt.txt").exists()
+
+
+@needs_sandbox
+def test_bwrap_in_a_configured_path_is_not_used(source, tmp_path, enable):
+    enable()
+    write(tmp_path / "bin", {"bwrap": f"#!/bin/sh\ntouch {tmp_path}/fake-bwrap-ran\n"})
+    (tmp_path / "bin/bwrap").chmod(0o755)
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert not (tmp_path / "fake-bwrap-ran").exists()
+
+
+def test_other_systems_did_not_run(source, tmp_path, enable, monkeypatch):
+    enable()
+    monkeypatch.setattr(ov.sys, "platform", "darwin")
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "Linux" in result["reason"]
+
+
+@needs_sandbox
+def test_sandbox_hides_the_host(source, tmp_path, enable, home, monkeypatch):
+    write(home, {"canary": "CANARY"})
+    monkeypatch.setenv("CANARY", str(home / "canary"))
+    monkeypatch.setenv("UNRELATED", "unrelated-value")
+    enable("look", pass_env=["CANARY"], home_files={".fake/login": "logged-in"})
+    scratch = tmp_path / "out/scratch"
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert (scratch / "canary").read_text() == "" and not (scratch / "usr-writable").exists()
+    assert (scratch / "login").read_text() == "logged-in"
+    seen = set((scratch / "ls").read_text().split()) - {"/:", "/home:"}
+    assert seen <= {"bin", "dev", "etc", "home", "lib", "lib64", "proc", "review", "run", "sbin", "tmp", "usr", "reviewer"}
+    identity = (scratch / "identity").read_text().replace(str(tmp_path), "")  # ro_binds keep their own path
+    for private in (pwd.getpwuid(os.getuid()).pw_name, os.uname().nodename, "unrelated-value"):
+        assert private not in identity
+    assert (scratch / "log").read_text() == "change\nbase\n"
+
+
+@needs_sandbox
+def test_setup_shares_home_but_not_secrets(source, tmp_path, enable, monkeypatch):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    monkeypatch.setenv("CANARY", "/none")
+    enable("look", {"setup": ["env > ~/from-setup", "echo hello"]}, pass_env=["API_KEY", "CANARY"])
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "ok")
+    from_setup = (tmp_path / "out/scratch/from-setup").read_text()
+    assert "HOME=/home/reviewer" in from_setup
+    assert "API_KEY" not in from_setup and "DBUS" not in from_setup
+    assert "hello" in (tmp_path / "out/setup.log").read_text()
+
+
+@needs_sandbox
+def test_setup_cannot_redirect_the_probe(source, tmp_path, enable, home):
+    write(home, {"mine.txt": "untouched"})
+    enable(project={"setup": [f"ln -s {home}/mine.txt /review/scratch/.probe"]})
+    result = run_main(source, tmp_path / "out")
+    assert (home / "mine.txt").read_text() == "untouched"
+    assert result["status"] == "did_not_run" and ".probe" in result["reason"]
+
+
+@needs_sandbox
+def test_failed_setup_still_reviews(source, tmp_path, enable):
+    enable(project={"setup": ["echo broke; exit 1", "echo second-command"]})
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "failed")
+    assert "setup failed" in (tmp_path / "out/scratch/prompt.txt").read_text()
+    log = (tmp_path / "out/setup.log").read_text()
+    assert "broke" in log and "second-command" not in log
+
+
+@needs_sandbox
+def test_pass_env_value_is_redacted(source, tmp_path, enable, monkeypatch):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    enable("leak", {"setup": ["echo s3cret-value"]}, pass_env=["API_KEY"])
+    commands = []
+    real = subprocess.run
+    monkeypatch.setattr(ov.subprocess, "run", lambda args, **kw: commands.append(args) or real(args, **kw))
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    for name in ("review.md", "stderr.txt", "setup.log"):
+        text = (tmp_path / "out" / name).read_text()
+        assert "s3cret-value" not in text and "[redacted]" in text
+    reviews = [c for c in commands if "fakecli" in c and "leak" in c]
+    assert len(reviews) == 1 and "s3cret-value" not in str(reviews)
+
+
+@needs_sandbox
+def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
+    source.head = source.commit({"private/plan.md": "x", "app.py": "x = 9\n"})
+    enable(project={"exclude": ["private/**"], "test_notes": "Run: pytest <file> {scratch}"})
+    result = run_main(source, tmp_path / "out", "--exclude", "secretive", "--exclude", "app.p")
+    prompt = (tmp_path / "out/scratch/prompt.txt").read_text()
+    assert result["omitted_changed_files"] == ["private/plan.md"]
+    assert result["unmatched_excludes"] == ["secretive", "app.p"]
+    assert "private" not in prompt and "secretive" not in prompt
+    assert "Run: pytest <file> {scratch}" in prompt
+    assert re.findall(r"<[a-z -]+>", prompt) == ["<file>"]
+    assert "/review/repo" in prompt and "HEAD~1..HEAD" in prompt
+
+
+@needs_sandbox
+def test_secret_in_test_notes_stops(source, tmp_path, enable):
+    enable(project={"test_notes": f"use {TOKENS['npm']}"})
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "test_notes" in result["reason"]
+    assert not (tmp_path / "out/scratch/prompt.txt").exists()
