@@ -135,7 +135,7 @@ Hardens the findings a review has produced before anything is posted or fixed:
 - **Focus passes**, one subagent each for failure paths, data exposure and permissions. Each must list every item in scope (each operation, sink or API call) and give an outcome for every one, so it can't stop after its first few finds.
 - **One scale**: every finding is labeled P1 (wrong data, a security hole, an outage), P2 (wrong behavior a user or operator will hit), P3 (low impact) or P4 (nit). `/test-review` and `/drift-check` rate on it too.
 - **An evidence bar**: a P1 or P2 finding needs a repro that was actually run, or a code change no test caught. Otherwise it's capped at P3 and tagged unverified.
-- **An audit round**: a fresh subagent gets the findings numbered, with no reviewer names, and confirms or refutes each one, checks each proposed fix, and reconsiders dismissed findings.
+- **An audit round**: a fresh subagent gets the findings numbered, with no reviewer names, and confirms or refutes each one, checks each proposed fix, and reconsiders dismissed findings. Repro files the finders saved are read, then handed to it.
 
 Every subagent works in a scratch worktree, so it can't read plans or notes left in your own tree.
 

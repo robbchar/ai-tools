@@ -16,7 +16,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 ## Procedure
 
 1. **Set up a cold tree.** Check the head out as a detached worktree in a scratch directory. Every subagent works only there, so none can read the plans, briefs and notes in the user's tree (`.ignored/`, untracked files), which hold earlier sessions' conclusions about this code. Never give a focus pass the ticket, the PR body or the findings.
-2. **Gather the findings** into one list, recording each one's source. A reviewer that was asked for but errored or didn't run is recorded as "did not run", never as "found nothing".
+2. **Gather the findings** into one list, recording each one's source. A reviewer that was asked for but errored or didn't run is recorded as "did not run", never as "found nothing". Record the repro file each finding names. If the file isn't there, the finding has no repro.
 3. **Focus passes.** Launch one subagent per lens, in parallel (`diff-reviewer` if it exists, else general-purpose). Give each the cold tree's path, the `base..head` range, the text of `lenses/<lens>.md` from this skill's folder, and this rule:
 
    > After your findings, add a section headed **Coverage** with one line per item you listed in step 1, stating what you checked and the outcome: "ok", or the finding it produced. Do not finish until every item has a line. An empty findings list with a complete Coverage section is a valid result.
@@ -34,6 +34,8 @@ A single review pass reports what it noticed first and rates findings by argumen
    - any "Not probed" lists, appended verbatim.
 
    Put **no reviewer names** in the brief: an auditor that knows who raised a finding judges the reviewer instead of the claim. Give the brief and the instructions in `adversary-prompt.md` to one fresh general-purpose subagent, along with the cold tree and a scratch directory for experiments. Past about 12 entries, use two: one for the F entries and their fixes, one for the D entries and new findings.
+
+   **Hand over the repros.** The auditor can't read a finder's scratch directory. Read each repro file yourself first. Copy it into the auditor's scratch directory as `F<n>-<name>` only if it touches nothing but the code under review; otherwise leave it out and say in that entry that no repro was supplied.
 6. **Reconcile.** For every entry the auditor moved (refuted, re-rated, revived, fix rejected, or new), check it yourself at the reviewed commit and cite `file:line` before accepting. Auditors are confidently wrong too. Where you disagree with the auditor, keep your ruling and note the dissent.
 7. **Report**, then remove the worktree. Post or fix nothing until the user picks the items.
 
@@ -55,6 +57,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 | Giving a focus pass the ticket or the findings | Focus passes start cold; only the auditor sees findings |
 | Naming reviewers in the brief | Number the claims; keep sources in your own notes |
 | Rating P1 on argument alone | Repro or uncaught break, or cap at P3 *unverified* |
+| Copying a repro to the auditor unread | Read it first; leave out any that uses the network, the home folder or another checkout |
 | Accepting the auditor's verdict unchecked | Verify every moved entry at the reviewed commit |
 | Letting the auditor read outside the cold tree | `adversary-prompt.md` limits it to the cold tree, the scratch dir and the brief; quote any outside text an entry is about |
 | Reporting a failed pass as "found nothing" | "Did not run" |
