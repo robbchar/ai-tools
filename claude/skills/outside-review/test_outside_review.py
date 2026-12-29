@@ -142,3 +142,163 @@ def test_nonempty_out_exits_2(source, tmp_path):
         ov.main(["--repo", str(source.path), "--base", "a", "--head", "b", "--out", str(tmp_path / "out")])
     assert stop.value.code == 2
     assert os.listdir(tmp_path / "out") == ["keep.txt"]
+
+
+# --- filtered copy ----------------------------------------------------------
+
+def copy_of(source: Source, tmp_path: Path, *patterns: str) -> tuple[Path, ov.Copy]:
+    dest = tmp_path / "copy"
+    return dest, ov.build_copy(source.path, source.base, source.head, patterns, dest)
+
+
+def tracked(repo: Path, commit: str) -> set[str]:
+    return set(filter(None, git(repo, "ls-tree", "-r", "-z", "--name-only", commit).split("\0")))
+
+
+def stored(repo: Path) -> bytes:
+    """Every object in the repo, reachable or not, plus its plain files."""
+    objects = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch-all-objects", "--batch"],
+                             check=True, capture_output=True).stdout
+    return objects + b"".join(p.read_bytes() for p in repo.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+def test_copy_has_two_neutral_commits(source, tmp_path):
+    dest, _ = copy_of(source, tmp_path)
+    assert git(dest, "log", "--format=%s|%an|%ae|%cn").splitlines() == [
+        "change|review|review@example.invalid|review", "base|review|review@example.invalid|review"]
+    assert git(dest, "diff", "--stat", "HEAD~1..HEAD") and not git(dest, "status", "--porcelain")
+    everything = stored(dest)
+    for private in (b"Real Author", b"real@example", b"private message", b"private-remote", os.uname().nodename.encode()):
+        assert private not in everything
+
+
+def test_contents_match_the_source(source, tmp_path):
+    odd = 'a "b"/é ü.txt'
+    write(source.path, {odd: "odd\n", "run.sh": "#!/bin/sh\n", "crlf.txt": "a\r\nb\r\n", "keep.log": "log\n",
+                        "hidden.txt": "h\n", ".gitignore": "*.log\n",
+                        ".gitattributes": "hidden.txt export-ignore\n*.txt text eol=lf\n"})
+    (source.path / "run.sh").chmod(0o755)
+    (source.path / "link").symlink_to("app.py")
+    git(source.path, "add", "-f", "keep.log")
+    source.head = source.commit({})
+    dest, _ = copy_of(source, tmp_path)
+    assert git(dest, "rev-parse", "HEAD^{tree}") == git(source.path, "rev-parse", "HEAD^{tree}")
+    assert os.access(dest / "run.sh", os.X_OK) and os.readlink(dest / "link") == "app.py"
+    assert (dest / odd).read_text() == "odd\n"
+
+
+def test_untracked_and_uncommitted_work_is_not_copied(source, tmp_path):
+    write(source.path, {"notes.txt": "UNTRACKED", "app.py": "UNCOMMITTED"})
+    dest, _ = copy_of(source, tmp_path)
+    assert b"UNTRACKED" not in stored(dest) and b"UNCOMMITTED" not in stored(dest)
+
+
+def test_exclusions_apply_to_both_commits(source, tmp_path):
+    source.base = source.commit({"data/gone.txt": "GONE", "data/moved.txt": "MOVED", "data/old.txt": "OLD"})
+    source.head = source.commit({"moved.txt": "now public", "data/new.txt": "NEW", "app.py": "x = 3\n"},
+                                delete=("data/gone.txt", "data/moved.txt"))
+    dest, copy = copy_of(source, tmp_path, "data/**")
+    everything = stored(dest)
+    for content in (b"GONE", b"MOVED", b"OLD", b"NEW"):
+        assert content not in everything
+    assert copy.omitted_changed_files == ["data/gone.txt", "data/moved.txt", "data/new.txt"]
+
+
+@pytest.mark.parametrize("pattern, dropped", [
+    ("*.MD", {"a/notes.md", "docs.md/x"}),
+    ("data/", {"data/x/f"}),
+    ("./data/**", {"data/x/f"}),
+    ("data/x", {"data/x/f"}),
+    ("DATA/X/F", {"data/x/f"}),
+    ("app/[id]/page.tsx", {"app/[id]/page.tsx", "app/i/page.tsx"}),
+    ("[id]", {"app/[id]/page.tsx", "app/i/page.tsx"}),
+])
+def test_exclude_patterns(source, tmp_path, pattern, dropped):
+    files = {"a/notes.md", "docs.md/x", "data/x/f", "app/[id]/page.tsx", "app/i/page.tsx"}
+    source.head = source.commit(dict.fromkeys(files, "text\n"))
+    dest, copy = copy_of(source, tmp_path, pattern)
+    assert tracked(dest, "HEAD") == {"app.py"} | files - dropped
+    assert copy.unmatched_excludes == []
+
+
+def test_default_excludes_always_apply(source, tmp_path):
+    source.head = source.commit(dict.fromkeys(
+        (".env", "a/.env.local", "a/.env.d/x", "a/DATA.CSV", "t.tfvars", "k.pem", "k.key", "d.parquet", "d.jsonl"), "x"))
+    source.head = source.commit({"app.py": "x = 4\n"})
+    dest, copy = copy_of(source, tmp_path)
+    assert tracked(dest, "HEAD") == {"app.py"} and len(copy.omitted_changed_files) == 9
+
+
+@pytest.mark.parametrize("pattern", ["/abs", "../x", "a/../b", ":x", ":(top)x", "", "/", "./"])
+def test_unsafe_pattern_did_not_run(source, tmp_path, pattern):
+    with pytest.raises(ov.DidNotRun, match="exclude"):
+        copy_of(source, tmp_path, pattern)
+
+
+def test_unmatched_patterns_are_reported(source, tmp_path):
+    _, copy = copy_of(source, tmp_path, "app.p", "nothing/**", "*.md")
+    assert copy.unmatched_excludes == ["app.p", "nothing/**", "*.md"]
+
+
+def test_all_changes_omitted_did_not_run(source, tmp_path):
+    with pytest.raises(ov.DidNotRun, match="left out"):
+        copy_of(source, tmp_path, "app.py")
+
+
+def test_unknown_commit_did_not_run(source, tmp_path):
+    source.base = "--output=x"
+    with pytest.raises(ov.DidNotRun, match="commit"):
+        copy_of(source, tmp_path)
+
+
+def test_changed_submodule_is_reported(source, tmp_path):
+    git(source.path, "update-index", "--add", "--cacheinfo", f"160000,{source.base},vendored")
+    git(source.path, "commit", "-q", "-m", "submodule")
+    source.head = git(source.path, "rev-parse", "HEAD")
+    dest, copy = copy_of(source, tmp_path)
+    assert copy.omitted_changed_files == ["vendored"] and tracked(dest, "HEAD") == {"app.py"}
+
+
+TOKENS = {  # joined here so this file holds no token itself
+    "private key": "-----BEGIN RSA " + "PRIVATE KEY-----",
+    "AWS": "AKIA" + "Q7RSTUVWXYZ23456",
+    "GitHub": "ghp_" + "a1B2" * 9,
+    "GitHub fine-grained": "github_pat_" + "a1B2" * 12,
+    "GitLab": "glpat-" + "a1B2" * 5,
+    "Slack": "xoxb-" + "1234567890-abcdef",
+    "npm": "npm_" + "a1B2" * 9,
+    "Stripe": "sk_live_" + "a1B2" * 6,
+    "Google": "AIza" + "a1B2c" * 7,
+    "Anthropic": "sk-ant-" + "a1B2" * 6,
+    "OpenAI": "sk-proj-" + "a1B2" * 6,
+}
+
+
+@pytest.mark.parametrize("kind", TOKENS)
+def test_find_secret(kind):
+    assert ov.find_secret(f"key = '{TOKENS[kind]}'\n".encode())
+
+
+@pytest.mark.parametrize("text", ["AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----"])
+def test_find_secret_allows_lookalikes(text):
+    assert ov.find_secret(text.encode()) is None
+
+
+@pytest.mark.parametrize("where", ["base", "head"])
+def test_secret_in_either_commit_stops(source, tmp_path, where):
+    token = TOKENS["GitHub"]
+    source.base = source.commit({"conf.py": token if where == "base" else "clean"})
+    source.head = source.commit({"conf.py": token if where == "head" else "clean"})
+    with pytest.raises(ov.DidNotRun) as stop:
+        copy_of(source, tmp_path)
+    assert "conf.py" in str(stop.value) and token not in str(stop.value)
+
+
+def test_user_git_config_is_ignored(source, tmp_path, home):
+    hooks, template = tmp_path / "hooks", tmp_path / "template"
+    write(hooks, {"post-checkout": f"#!/bin/sh\ntouch {tmp_path}/hook-ran\n"})
+    (hooks / "post-checkout").chmod(0o755)
+    write(template, {"from-template": "x"})
+    (home / ".gitconfig").write_text(f"[core]\n hooksPath = {hooks}\n[init]\n templateDir = {template}\n")
+    dest, _ = copy_of(source, tmp_path)
+    assert not (tmp_path / "hook-ran").exists() and not (dest / ".git/from-template").exists()

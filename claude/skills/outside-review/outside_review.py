@@ -6,6 +6,7 @@ Nothing is copied, started or sent unless the project has an entry in the user's
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,10 +15,38 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 DEFAULT_CONFIG = "~/.config/ai-tools/outside-review.json"
+DEFAULT_EXCLUDES = (".env*", "*.tfvars", "*.pem", "*.key", "*.parquet", "*.csv", "*.jsonl")
+SECRETS = {
+    "a private key": rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY",
+    "an AWS access key": rb"\b(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}\b",
+    "a GitHub token": rb"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40})",
+    "a GitLab token": rb"\bglpat-[\w-]{20}",
+    "a Slack token": rb"\bxox[abeoprs]-[\w-]{10}",
+    "an npm token": rb"\bnpm_[A-Za-z0-9]{36}",
+    "a Stripe live key": rb"\b[rs]k_live_[A-Za-z0-9]{20}",
+    "a Google API key": rb"\bAIza[\w-]{35}",
+    "an Anthropic key": rb"\bsk-ant-[\w-]{20}",
+    "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]*[A-Za-z0-9]{20}",
+}
 
 
 class DidNotRun(Exception):
     """The review can't go ahead. The message is the reason shown to the user."""
+
+
+def git_env() -> dict[str, str]:
+    """The environment without the user's git config, or the GIT_* variables a hook sets."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
+           for key, value in (("NAME", "review"), ("EMAIL", "review@example.invalid"), ("DATE", "946684800 +0000"))}
+    return env | who | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def git(repo: Path, *args: str) -> bytes:
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=git_env())
+    if r.returncode:
+        raise DidNotRun(f"git {args[0]} failed in {repo}: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
 
 
 # --- config -----------------------------------------------------------------
@@ -112,11 +141,8 @@ def parse_reviewer(name: str, value: object) -> Reviewer:
 
 def main_checkout(repo: Path) -> Path:
     """The main checkout's folder, the same for every worktree of a repo."""
-    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise DidNotRun(f"not a git repository: {repo}")
-    return Path(r.stdout.rstrip("\n")).resolve().parent
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(os.fsdecode(common.rstrip(b"\n"))).resolve().parent
 
 
 def load_project(config: Path, repo: Path) -> Project | None:
@@ -143,6 +169,102 @@ def load_project(config: Path, repo: Path) -> Project | None:
                       s.text("test_notes", ""), s.binds(), s.path_entries())
     s.done()
     return project
+
+
+# --- filtered copy ----------------------------------------------------------
+
+@dataclass(frozen=True)
+class Copy:
+    omitted_changed_files: list[str]
+    unmatched_excludes: list[str]
+
+
+Tree = dict[str, tuple[str, str]]  # path -> (mode, object id)
+
+
+def pathspecs(pattern: str) -> list[str]:
+    """Git glob pathspecs for one exclusion. Brackets match both as a glob and literally."""
+    p = pattern.removeprefix("./").rstrip("/")
+    if not p or p.startswith(("/", ":")) or ".." in p.split("/"):
+        raise DidNotRun(f"exclude pattern must be a name or a path inside the repo: {pattern!r}")
+    if "/" not in p:
+        p = f"**/{p}"
+    literal = re.sub(r"[\[\]]", r"\\\g<0>", p)
+    return [f"{form}{rest}" for form in dict.fromkeys((p, literal)) for rest in ("", "/**")]
+
+
+def tree(repo: Path, commit: str, *specs: str) -> Tree:
+    empty = git(repo, "hash-object", "-t", "tree", os.devnull).decode().strip()
+    raw = git(repo, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", empty, commit, "--", *specs)
+    fields = os.fsdecode(raw).split("\0")[:-1]
+    return {path: (meta.split()[1], meta.split()[3]) for meta, path in zip(fields[::2], fields[1::2])}
+
+
+def resolve_commit(repo: Path, name: str) -> str:
+    try:
+        return git(repo, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").decode().strip()
+    except DidNotRun as e:
+        raise DidNotRun(f"no such commit: {name}") from e
+
+
+def find_secret(data: bytes) -> str | None:
+    """The kind of secret in the data. Never the match itself."""
+    return next((kind for kind, pattern in SECRETS.items() if re.search(pattern, data)), None)
+
+
+def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: Path) -> Copy:
+    """A fresh repo at dest with two commits, base and change, holding only what may be sent."""
+    specs = {p: pathspecs(p) for p in (*DEFAULT_EXCLUDES, *patterns)}
+    commits = [resolve_commit(repo, c) for c in (base, head)]
+    everything = [tree(repo, c) for c in commits]
+    excluded = [f":(exclude,glob,icase){s}" for group in specs.values() for s in group]
+    kept = [{path: entry for path, entry in tree(repo, c, ".", *excluded).items() if entry[0] != "160000"}
+            for c in commits]
+    before, after = everything
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    omitted = sorted(changed - kept[0].keys() - kept[1].keys())
+    if kept[0] == kept[1]:
+        raise DidNotRun("every changed file was left out" if omitted else "the commits have the same files")
+    unmatched = [p for p in patterns
+                 if not any(tree(repo, c, *(f":(glob,icase){s}" for s in specs[p])) for c in commits)]
+    dest.mkdir(parents=True)
+    git(dest, "init", "-q", "--template=", "-b", "main")
+    git(dest, "config", "user.name", "review")
+    git(dest, "config", "user.email", "review@example.invalid")
+    import_commits(repo, dest, kept)
+    git(dest, "checkout", "-q", "-f", "main")
+    return Copy(omitted, unmatched)
+
+
+def import_commits(repo: Path, dest: Path, trees: Sequence[Tree]) -> None:
+    """Copy blobs byte for byte with fast-import, so attributes and ignore rules can't change or drop any."""
+    paths = {oid: path for files in trees for path, (_, oid) in files.items()}
+    marks = {oid: f":{n}".encode() for n, oid in enumerate(paths, 1)}
+    with (tempfile.TemporaryFile() as errors,
+          subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], env=git_env(),
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as source,
+          subprocess.Popen(["git", "-C", str(dest), "fast-import", "--quiet"], env=git_env(),
+                           stdin=subprocess.PIPE, stderr=errors) as target):
+        for oid, path in paths.items():
+            source.stdin.write(f"{oid}\n".encode())
+            source.stdin.flush()
+            header = source.stdout.readline().split()
+            if header[1:2] != [b"blob"]:
+                raise DidNotRun(f"git can't read {path}")
+            data = source.stdout.read(int(header[2]))
+            source.stdout.read(1)
+            if kind := find_secret(data):
+                raise DidNotRun(f"{path} looks like it holds {kind}; exclude it or don't send this change")
+            target.stdin.write(b"blob\nmark %s\ndata %d\n%s\n" % (marks[oid], len(data), data))
+        for message, files in zip((b"base", b"change"), trees):
+            target.stdin.write(b"commit refs/heads/main\ncommitter review <review@example.invalid> 946684800 +0000\n"
+                               b"data %d\n%s\ndeleteall\n" % (len(message), message))
+            for path, (mode, oid) in files.items():
+                quoted = os.fsencode(path).replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
+                target.stdin.write(b'M %s %s "%s"\n' % (mode.encode(), marks[oid], quoted))
+        target.stdin.close()
+        if target.wait():
+            raise DidNotRun("git fast-import failed")
 
 
 # --- result -----------------------------------------------------------------
