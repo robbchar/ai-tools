@@ -9,9 +9,9 @@ const at = (percent: number | null): PileView => {
   const level = levelFor(percent)
   const fill = fillFor(percent)
 
-  return { level, fill, percent: percent === null ? null : Math.round(percent), from: level, fromFill: fill, transition: 'none', time: 1 }
+  return { level, fill, percent: percent === null ? null : Math.round(percent), from: level, fromFill: fill, transition: 'none', time: 1, fullWindow: null }
 }
-const live = (percent: number | null): Reading => ({ live: percent, preview: null })
+const live = (percent: number | null): Reading => ({ live: percent, preview: null, compactShare: null })
 
 describe('levelFor', () => {
   test('each band starts at its lower bound', () => {
@@ -54,19 +54,19 @@ describe('settle', () => {
 
   test('a new percent within a step redraws for the sign, with no move', () => {
     expect(settle(at(31), live(31), live(34), 7)).toEqual({
-      level: 1, fill: 30, percent: 34, from: 1, fromFill: 30, transition: 'none', time: 7,
+      level: 1, fill: 30, percent: 34, from: 1, fromFill: 30, transition: 'none', time: 7, fullWindow: null,
     })
   })
 
   test('each 5% step grows the pile, within a level too', () => {
     expect(settle(at(31), live(31), live(36), 7)).toEqual({
-      level: 1, fill: 35, percent: 36, from: 1, fromFill: 30, transition: 'grow', time: 7,
+      level: 1, fill: 35, percent: 36, from: 1, fromFill: 30, transition: 'grow', time: 7, fullWindow: null,
     })
   })
 
   test('jumping several steps grows from where it was', () => {
     expect(settle(at(null), live(null), live(80), 7)).toEqual({
-      level: 3, fill: 80, percent: 80, from: 0, fromFill: 0, transition: 'grow', time: 7,
+      level: 3, fill: 80, percent: 80, from: 0, fromFill: 0, transition: 'grow', time: 7, fullWindow: null,
     })
   })
 
@@ -81,7 +81,7 @@ describe('settle', () => {
 
   test('a big drop, as after a compact, scatters', () => {
     expect(settle(at(93), live(93), live(12), 7)).toEqual({
-      level: 0, fill: 10, percent: 12, from: 4, fromFill: 90, transition: 'scatter', time: 7,
+      level: 0, fill: 10, percent: 12, from: 4, fromFill: 90, transition: 'scatter', time: 7, fullWindow: null,
     })
   })
 
@@ -94,10 +94,46 @@ describe('settle', () => {
   })
 
   test('a preview stands in for the live reading, and clearing it returns to live', () => {
-    const previewed = settle(at(30), live(30), { live: 30, preview: 95 }, 7)
+    const previewed = settle(at(30), live(30), { live: 30, preview: 95, compactShare: null }, 7)
     expect(previewed?.fill).toBe(95)
 
-    const back = settle(at(95), { live: 30, preview: 95 }, live(30), 8)
-    expect(back).toEqual({ level: 1, fill: 30, percent: 30, from: 4, fromFill: 95, transition: 'scatter', time: 8 })
+    const back = settle(at(95), { live: 30, preview: 95, compactShare: null }, live(30), 8)
+    expect(back).toEqual({ level: 1, fill: 30, percent: 30, from: 4, fromFill: 95, transition: 'scatter', time: 8, fullWindow: null })
+  })
+})
+
+describe('settle, measuring to auto-compact', () => {
+  const toCompact = (percent: number | null, preview: number | null = null): Reading => ({ live: percent, preview, compactShare: 0.4 })
+  const atCompact = (percent: number): PileView => ({ ...at(percent), fullWindow: { percent: Math.round(percent * 0.4) } })
+
+  test('the gauge follows the percent to auto-compact; the whole window rides along for the sign', () => {
+    expect(settle(at(10), live(10), toCompact(81), 7)).toEqual({
+      level: 3, fill: 80, percent: 81, from: 0, fromFill: 10, transition: 'grow', time: 7, fullWindow: { percent: 32 },
+    })
+  })
+
+  test("the whole window's percent is rounded from the exact figure, not the rounded one", () => {
+    expect(settle(at(10), live(10), toCompact(51.4), 7)?.fullWindow).toEqual({ percent: 21 })
+  })
+
+  test('a preview stands in for both numbers', () => {
+    expect(settle(atCompact(30), toCompact(30), toCompact(30, 80), 7)).toMatchObject({ percent: 80, fullWindow: { percent: 32 } })
+  })
+
+  test('before any reading the view already says it measures to auto-compact', () => {
+    expect(settle(at(null), live(null), toCompact(null), 7)).toEqual({ ...at(null), time: 7, fullWindow: { percent: null } })
+  })
+
+  test('the same whole numbers ask for no redraw', () => {
+    expect(settle(atCompact(51), toCompact(51), toCompact(51.2), 7)).toBeNull()
+  })
+
+  test("a change in the whole window's number alone redraws the sign, with no move", () => {
+    const next = settle(atCompact(51), toCompact(51), { live: 51, preview: null, compactShare: 0.5 }, 7)
+    expect(next).toMatchObject({ percent: 51, fullWindow: { percent: 26 }, transition: 'none' })
+  })
+
+  test('auto-compact turning off goes back to the plain look', () => {
+    expect(settle(atCompact(51), toCompact(51), live(20), 7)).toMatchObject({ percent: 20, fullWindow: null })
   })
 })

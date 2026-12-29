@@ -1,5 +1,6 @@
 import type { Reading } from '../types'
 
+import { wholeOf } from './gauge'
 import { levelFor } from './pile'
 import type { ScenePick } from './season'
 import type { SeasonId } from './seasons/types'
@@ -68,6 +69,13 @@ const sourceOf = (pick: ScenePick) => {
 const sceneLine = (pick: ScenePick) =>
   pick.isPreview ? `Scene: ${pick.id} (preview). Otherwise ${sourceOf(pick)}.` : `Scene: ${sourceOf(pick)}.`
 
+// The gauge's percent, with the whole window's when the gauge measures to auto-compact.
+const amount = (reading: Reading, percent: number) => {
+  const ofWhole = wholeOf(reading, percent)
+
+  return ofWhole === null ? whole(percent) : `${whole(percent)} to compact, ${whole(ofWhole)} of the window`
+}
+
 const contextLine = (reading: Reading) => {
   const percent = reading.preview ?? reading.live
 
@@ -78,12 +86,12 @@ const contextLine = (reading: Reading) => {
   const level = LEVEL_NAMES[levelFor(percent)] ?? ''
 
   if (reading.preview === null) {
-    return `Context: ${whole(percent)} (live), ${level}.`
+    return `Context: ${amount(reading, percent)} (live), ${level}.`
   }
 
   const live = reading.live === null ? 'no live reading yet' : `live is ${whole(reading.live)}`
 
-  return `Context: ${whole(percent)} (preview; ${live}), ${level}.`
+  return `Context: ${amount(reading, percent)} (preview; ${live}), ${level}.`
 }
 
 // What /scene answers: the scene and why, the context, and how to end a preview.

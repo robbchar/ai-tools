@@ -5,6 +5,7 @@ import type { PileView, Reading, SceneChoice } from '../types'
 
 import { describeScene, parseScene } from './command'
 import { badgeFor, statusLine } from './environment'
+import { gaugeFrom } from './gauge'
 import { makeColors } from './make-colors.js'
 import { settle } from './pile'
 import { altFor } from './stage/frame'
@@ -19,13 +20,13 @@ const PLUGIN = 'seasonal-theme'
 // Change a shape tag when its value's fields change: a reload keeps what older code stored.
 const pileAtom = atom(
   { plugin: 'seasonal-theme', key: 'pile' } as const,
-  { level: 0, fill: 0, percent: null, from: 0, fromFill: 0, transition: 'none', time: 0 } satisfies PileView as PileView,
-  { shape: 'pile-4' },
+  { level: 0, fill: 0, percent: null, from: 0, fromFill: 0, transition: 'none', time: 0, fullWindow: null } satisfies PileView as PileView,
+  { shape: 'pile-5' },
 )
 const readingAtom = atom(
   { plugin: 'seasonal-theme', key: 'reading' } as const,
-  { live: null, preview: null } satisfies Reading as Reading,
-  { shape: 'reading-1' },
+  { live: null, preview: null, compactShare: null } satisfies Reading as Reading,
+  { shape: 'reading-2' },
 )
 const sceneAtom = atom(
   { plugin: 'seasonal-theme', key: 'scene' } as const,
@@ -66,6 +67,9 @@ const applyReading = async ($: EngineInterface, change: (reading: Reading) => Re
   return after
 }
 
+// The auto-compact window, from /context's breakdown: a local estimate, no request sent.
+const compactWindow = async ($: EngineInterface) => (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+
 // When a drawing is made; the view's own time where the clock can't be read while drawing.
 const drawingTime = async ($: EngineInterface, view: PileView) => {
   try {
@@ -95,8 +99,9 @@ export const register: Register = (on, options) => {
     })
 
     // A resumed session starts with its pile already sized.
-    const { context } = await $.session.usage()
-    const reading = await applyReading($, current => ({ ...current, live: context.percent ?? current.live }))
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    const gauge = gaugeFrom(context, context.breakdown)
+    const reading = await applyReading($, current => ({ ...current, live: gauge.live ?? current.live, compactShare: gauge.compactShare }))
     $.ui.status(statusLine(badge, reading))
 
     return next(e)
@@ -104,7 +109,8 @@ export const register: Register = (on, options) => {
 
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('context')) {
-      const reading = await applyReading($, current => ({ ...current, live: e.context.percent ?? null }))
+      const gauge = gaugeFrom(e.context, await compactWindow($))
+      const reading = await applyReading($, current => ({ ...current, ...gauge }))
       $.ui.status(statusLine(badge, reading))
     }
 

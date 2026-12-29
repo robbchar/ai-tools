@@ -14,6 +14,7 @@ const view = (percent: number, transition: Transition = 'none', fromPercent = pe
   fromFill: fillFor(fromPercent),
   transition,
   time,
+  fullWindow: null,
 })
 const of = (depth: string, plan = flakePlan(view(30))) => plan.filter(flake => flake.depth === depth)
 const mean = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0) / list.length

@@ -12,6 +12,7 @@ const view = (fill: number, percent: number | null = fill): PileView => ({
   fromFill: 0,
   transition: 'none',
   time: 0,
+  fullWindow: null,
 })
 const describeLevel = (level: number) => `level ${level}`
 
@@ -22,6 +23,16 @@ describe('altFor', () => {
 
   test('with no reading, just the scene', () => {
     expect(altFor(describeLevel, view(0, null))).toBe('level 0')
+  })
+
+  test('measuring to auto-compact, tells both numbers', () => {
+    expect(altFor(describeLevel, { ...view(51), fullWindow: { percent: 20 } })).toBe(
+      'level 2 51% of the way to auto-compact; 20% of the context window is used.',
+    )
+  })
+
+  test('measuring to auto-compact with no reading, just the scene', () => {
+    expect(altFor(describeLevel, { ...view(0, null), fullWindow: { percent: null } })).toBe('level 0')
   })
 })
 

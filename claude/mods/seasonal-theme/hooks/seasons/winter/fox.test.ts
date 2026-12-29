@@ -15,6 +15,7 @@ const view = (percent: number, transition: Transition = 'none', fromPercent = pe
   fromFill: fillFor(fromPercent),
   transition,
   time: 42,
+  fullWindow: null,
 })
 const draw = (percent: number, transition: Transition = 'none', fromPercent = percent) => renderWinter(view(percent, transition, fromPercent), 0)
 const standsAt = (svg: string) => Number(svg.match(/<g transform="translate\(615 ([\d.]+)\)">(?:<g class="hold">)?<g class="visit">/)?.[1])
@@ -38,7 +39,7 @@ describe('the fox', () => {
 
   test('a jump from 50% straight to 95% still dives', () => {
     const from = view(50)
-    const next = settle(from, { live: 50, preview: null }, { live: 95, preview: null }, 42)
+    const next = settle(from, { live: 50, preview: null, compactShare: null }, { live: 95, preview: null, compactShare: null }, 42)
 
     expect(next?.transition).toBe('dive')
     expect(next === null ? '' : renderWinter(next, 0)).toContain('class="dive"')

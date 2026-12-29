@@ -22,6 +22,14 @@ Codex scans skill folders several levels deep and follows symlinks, so a link
 would register the Claude skill a second time under the same name, and `$name`
 only works when exactly one skill has that name.
 
+## Ground rules
+
+- Nothing under `claude/` changes to suit Codex. Differences go in the wrappers.
+  An earlier version edited the Claude skills instead, and that changed how they
+  behave in Claude.
+- Improvements to any file are welcome, from anyone. Say in the PR what the change
+  does and why it's worth making.
+
 ## Install (macOS or Linux)
 
 Set `AI_TOOLS` to wherever you want the clone, and keep it there: the links
@@ -42,7 +50,7 @@ copied wrapper can't find the repo.
 server in Codex for Linear tickets in ready-check. Claude Code isn't needed.
 
 **Permissions:** the skills write to `.git` (scratch worktrees), use the network
-(`gh`, test-review's dependency installs) and run tests. Codex's default sandbox
+(`gh`, test-review's and the cold pass's dependency installs) and run tests. Codex's default sandbox
 will ask before these. Choose your own sandbox settings; the wrappers don't
 change them.
 

@@ -1,6 +1,7 @@
 import type { Level, PileView } from '../../../types'
 
 import { frame } from '../../stage/frame'
+import { signWords } from '../../stage/sign'
 import { isWarm, modeRule, noise, pathOf, pick, r } from '../../stage/svg'
 import type { Parts, Point } from '../../stage/svg'
 import { holdAfterPopout, visitMarkup } from '../../stage/visits'
@@ -494,19 +495,24 @@ const STUCK: readonly [number, number, number][] = [
 
 // A wooden sign on a post beside the tower, showing the context percent.
 const signMarkup = (art: FallArt, view: PileView): string => {
-  const text = view.percent === null ? '—' : `${view.percent}%`
+  const words = signWords(view)
+  // The board grows down to hold the whole window's line; leaves stuck low on it move down with its edge.
+  const grown = words.small === null ? 0 : 14
   const stuck = STUCK.slice(0, farStep(view.fill) * 2).map(([x, y, turn], i) =>
-    placed({ x: SIGN_X + x, y: 886 + y, turn, i }, `<g class="stuck">${art.pile.piece(pick(art.drifter.colors, i + 2) ?? '', i)}</g>`, 1.1),
+    placed({ x: SIGN_X + x, y: 886 + y + (y >= 0 ? grown : 0), turn, i }, `<g class="stuck">${art.pile.piece(pick(art.drifter.colors, i + 2) ?? '', i)}</g>`, 1.1),
   )
 
   return (
     `<g class="sign${isWarm(view.level) ? ' warn' : ''}">` +
     `<rect class="post" x="${SIGN_X - 5}" y="880" width="10" height="${GROUND_Y - 880}"/>` +
-    `<rect class="board" x="${SIGN_X - 50}" y="830" width="100" height="58" rx="6"/>` +
+    `<rect class="board" x="${SIGN_X - 50}" y="830" width="100" height="${58 + grown}" rx="6"/>` +
     `<path class="grain" d="M${SIGN_X - 42} 846h30M${SIGN_X + 10} 876h32"/>` +
     `<g transform="translate(${SIGN_X - 44} 834)">${art.sign.ornament}</g>` +
-    `<text class="numerals" x="${SIGN_X}" y="866" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700">${text}</text>` +
-    `<text class="caption" x="${SIGN_X}" y="881" text-anchor="middle" font-family="Georgia, serif" font-size="11" letter-spacing="1.5">CONTEXT</text>` +
+    `<text class="numerals" x="${SIGN_X}" y="866" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700">${words.numerals}</text>` +
+    `<text class="caption" x="${SIGN_X}" y="881" text-anchor="middle" font-family="Georgia, serif" ${words.small === null ? 'font-size="11" letter-spacing="1.5"' : 'font-size="10" letter-spacing="1"'}>${words.caption}</text>` +
+    (words.small === null
+      ? ''
+      : `<text class="caption" x="${SIGN_X}" y="895" text-anchor="middle" font-family="Georgia, serif" font-size="10">${words.small}</text>`) +
     `${stuck.join('')}</g>`
   )
 }

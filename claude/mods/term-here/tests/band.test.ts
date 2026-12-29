@@ -7,7 +7,7 @@ const run = (command: string) => ({
 
 const DIR = 'C:\\Users\\robb\\code\\proj'
 const props = {
-  hasSurvey: false, isWorking: false, maxRows: 3, bodyColumns: 100,
+  hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 100,
   scroll: { offset: 0, bodyRows: 3 }, view: {},
 }
 

@@ -12,6 +12,7 @@ node_modules/
 
 # Local worktrees and scratch
 .ignored/
+.claude/worktrees/
 
 # OS
 .DS_Store

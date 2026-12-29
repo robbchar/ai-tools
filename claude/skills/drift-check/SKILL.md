@@ -28,7 +28,7 @@ Read the project's CLAUDE.md, and any data rules it points to, for paths that mu
    - **Possible dead reference**: live code still uses it. Flag it for the code review to judge.
    - **Expected**: still defined elsewhere, moved, kept on purpose, or history. One line each, so the list can be audited.
 
-   Severity is **Low** by default, **Medium** for a runbook, a security or auth doc, an operator step, or a comment that would steer the next change wrong.
+   Severity, on `/challenge-review`'s P1–P4 scale, is **P3** by default, **P2** for a runbook, a security or auth doc, an operator step, or a comment that would steer the next change wrong.
 
 ## Check B: workflow path filters
 
@@ -40,13 +40,13 @@ Read the project's CLAUDE.md, and any data rules it points to, for paths that mu
    - A gap can be deliberate, such as a deploy that builds from a pinned commit rather than the PR's tree. Say so when it is.
    - For a called-workflow row, check whether this caller's inputs actually reach that path.
 
-   Severity is **Medium** for a gap in this diff the change relies on, **Low** for one that was already there.
+   Severity is **P2** for a gap in this diff the change relies on, **P3** for one that was already there.
 
 ## Report
 
 **Header**: base, head, names checked, workflows checked, and the paths never read.
 
-**Check A**: one row per mention that isn't expected: name · where it's still mentioned (`path:line`) · class · severity · what a reader would be told wrong. A stale PR body goes first, then Medium, then Low. Then the Expected list, one line each.
+**Check A**: one row per mention that isn't expected: name · where it's still mentioned (`path:line`) · class · severity · what a reader would be told wrong. A stale PR body goes first, then P2, then P3. Then the Expected list, one line each.
 
 **Check B**: gaps in this diff, then pre-existing gaps, each with whether it looks deliberate and why.
 

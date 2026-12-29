@@ -16,6 +16,7 @@ const at = (percent: number, transition: Transition = 'none', fromPercent = perc
   fromFill: fillFor(fromPercent),
   transition,
   time: 42,
+  fullWindow: null,
 })
 // Whether a visit is under way at `phase` seconds into the loop.
 const isVisiting = (phase: number) => SCHEDULE.starts.some(start => mod(phase, LOOP) >= start && mod(phase, LOOP) < start + VISIT.gone)

@@ -10,4 +10,6 @@ NEW: anything every earlier reviewer missed, in the F format. Start from the "No
 
 An entry tagged unverified is yours to settle: run a repro in <scratch dir> and report what printed. That lifts or confirms its cap. An entry backed by a break no test caught is evidence, not opinion: to lower it, name the test that catches the break.
 
+A supplied repro (`F<n>-…` or `D<n>-…` in <scratch dir>) is a claim too. Read it before you run it, check that it tests what the finding says, and write your own if it doesn't.
+
 Cite file:line for every verdict, or the command you ran and what it printed. Do not modify <cold tree>.

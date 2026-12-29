@@ -41,6 +41,7 @@ export const COLORS = {
   snowShade: pair('#cfdbe6', '#4a5563'),
   tree: pair('#4d7062', '#2f4b43'),
   treeDark: pair('#3e5d51', '#263d37'),
+  treeShade: pair('#1b2e27', '#0a1310'),
   trunk: pair('#6b5446', '#4a3a31'),
   roof: pair('#7c3a2c', '#5c2c23'),
   gable: pair('#c79a68', '#7d6145'),

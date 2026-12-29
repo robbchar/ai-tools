@@ -5,13 +5,19 @@ Claude Code mod: a seasonal look for the desktop app, with two signals on top of
 | Channel | Shows | Where |
 | --- | --- | --- |
 | Palette and backdrop | the season, picked by date | the app's colors and the scene behind the chat |
-| The scene's gauge: fall's tree and leaf pile, winter's snow | how much of the context window is used (and, in fall, how much is left) | the backdrop |
-| A wooden sign | the exact context percent | the backdrop |
+| The scene's gauge: fall's tree and leaf pile, winter's snow | how close auto-compact is, or how much of the context window is used (and, in fall, how much is left) | the backdrop |
+| A wooden sign | the exact percent the gauge shows, with the whole context window's under it when the two differ | the backdrop |
 | `WSL` / `WIN` badge, then the percent | where Claude Code is running, and the exact percent even when the scene is covered | the status line under the prompt |
 
-Two seasons have scenes: fall (September to November) and winter (December to February). Both move in steps of 5% of the context window, warn from 75%, and play a wrap-up gag from 90%. Everything updates after each turn, since that's when Claude Code measures the context window. Coming back to a session later shows the scene as it stands, without replaying its last move.
+Two seasons have scenes: fall (September to November) and winter (December to February). Both move in steps of 5% of the gauge's window, warn from 75%, and play a wrap-up gag from 90%. Everything updates after each turn, since that's when Claude Code measures the context window. Coming back to a session later shows the scene as it stands, without replaying its last move.
 
-The status line under the prompt shows the same percent as the sign, after the badge: `WSL · 42% context`.
+The status line under the prompt shows the same numbers as the sign, after the badge: `WSL · 42% context`, or `WSL · 51% to compact · 20% context`.
+
+## What the gauge measures
+
+When auto-compact runs at a window smaller than the model's (the `Auto-compact window` line in `/context`), the gauge measures against that smaller window, so each scene builds to its wrap-up just before a compact. The sign's big number is that percent, captioned `TO COMPACT`, with the whole context window's percent in small type under it (`20% of window`). Auto-compact keeps a small buffer, so it usually runs a few points short of 100%.
+
+With auto-compact off, or running at the model's own limit, the gauge measures the whole context window: the sign shows one number, captioned `CONTEXT`.
 
 ## Fall: the tree and the pile
 
@@ -50,7 +56,7 @@ The tree and the sign sit well in from the window's left edge, clear of the app'
 
 ## Preview a scene
 
-`/scene` previews a scene, a context percent or both, in this session only and without touching the live reading. `/scene winter` shows another scene, `/scene 80` shows this one at 80%, and `/scene winter 80` does both; the words can come in either order. The status line marks a percent preview `(preview)`. `/scene off` ends both previews, and `/scene` on its own says what's showing and why. A scene preview lasts through the mod reloading, which helps while you edit a season.
+`/scene` previews a scene, a context percent or both, in this session only and without touching the live reading. `/scene winter` shows another scene, `/scene 80` shows this one at 80% of the gauge's window, and `/scene winter 80` does both; the words can come in either order. The status line marks a percent preview `(preview)`. `/scene off` ends both previews, and `/scene` on its own says what's showing and why. A scene preview lasts through the mod reloading, which helps while you edit a season.
 
 ## Where it draws
 
@@ -84,7 +90,7 @@ The mod's **Season** setting is `auto` by default, which picks by date: December
 Each season draws its own scene. A season is a `Season` (`hooks/seasons/types.ts`) in its own folder under `hooks/seasons/`, with:
 
 - `palette`: the app's colors, run through `makeColors`.
-- `draw(view, phase)`: the backdrop as an SVG string, for a view (level, fill, percent, and the move from the last view) and `phase`, the seconds into the visitor's loop.
+- `draw(view, phase)`: the backdrop as an SVG string, for a view (level, fill, percent, the whole window's percent when the gauge measures to auto-compact, and the move from the last view) and `phase`, the seconds into the visitor's loop.
 - `describe(level)`: what a reader who can't see the scene is told, for each level.
 - `visitor`: the visiting critter's markup, facing left, feet on y=0, with groups classed `head`, `leg-a` and `leg-b` that carry no transform of their own.
 
@@ -93,6 +99,7 @@ Shared pieces live in `hooks/stage/`:
 - `frame` wraps a scene in its root, with the dark-mode and reduced-motion rules.
 - `cornerStages` and `topLeftStage` pin art to the window's corners at one shared scale.
 - `coverLayer` covers the window without squashing.
+- `signWords` gives every season's sign the same words: the big number, its caption, and the whole window's line under it.
 - `visitMarkup` and `holdAfterPopout` run a visitor on the shared clock.
 - `sceneProblems` checks a drawing against the engine's rules.
 

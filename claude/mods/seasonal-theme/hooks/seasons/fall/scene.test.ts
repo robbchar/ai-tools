@@ -51,6 +51,7 @@ const at = (percent: number, transition: Transition = 'none', fromPercent = perc
   fromFill: fillFor(fromPercent),
   transition,
   time: 42,
+  fullWindow: null,
 })
 
 const count = (svg: string, pattern: RegExp) => svg.match(pattern)?.length ?? 0
@@ -394,6 +395,14 @@ describe('the ground and the distance', () => {
   })
 })
 
+// The board's bottom edge, and the baseline of a line of text on it.
+const boardBottom = (svg: string) => {
+  const [, y = 'NaN', height = 'NaN'] = svg.match(/<rect class="board" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/) ?? []
+
+  return Number(y) + Number(height)
+}
+const baseline = (svg: string, text: string) => Number(svg.match(new RegExp(`<text [^>]*y="([\\d.]+)"[^>]*>${text}</text>`))?.[1])
+
 describe('the sign', () => {
   test('shows the exact context percent', () => {
     expect(renderFall(art, at(42))).toMatch(/<text class="numerals"[^>]*>42%<\/text>/)
@@ -402,6 +411,29 @@ describe('the sign', () => {
 
   test('shows a dash before there is any reading', () => {
     expect(renderFall(art, { ...at(0), percent: null })).toMatch(/<text class="numerals"[^>]*>—<\/text>/)
+  })
+
+  test('measuring to auto-compact: that percent big, the whole window small under the caption, all on the board', () => {
+    const svg = renderFall(art, { ...at(51), fullWindow: { percent: 20 } })
+    expect(svg).toMatch(/<text class="numerals"[^>]*>51%<\/text>/)
+    expect(svg).toMatch(/<text class="caption"[^>]*>TO COMPACT<\/text>/)
+    expect(baseline(svg, '20% of window')).toBeGreaterThan(baseline(svg, 'TO COMPACT'))
+    expect(baseline(svg, '20% of window')).toBeLessThan(boardBottom(svg) - 2)
+  })
+
+  test('measuring to auto-compact, the leaves stuck low on the board move down to its new edge, off the small line', () => {
+    const svg = renderFall(art, { ...at(93), fullWindow: { percent: 37 } })
+    const leafYs = [...svg.matchAll(/translate\([\d.]+ ([\d.]+)\)[^>]*><g class="stuck">/g)].map(([, y]) => Number(y))
+    const small = baseline(svg, '37% of window')
+
+    expect(leafYs).toHaveLength(6)
+    expect(leafYs.every(y => y < small - 20 || y >= boardBottom(svg) - 2)).toBe(true)
+  })
+
+  test('measuring the whole window: CONTEXT and no small line', () => {
+    const svg = renderFall(art, at(42))
+    expect(svg).toMatch(/<text class="caption"[^>]*>CONTEXT<\/text>/)
+    expect(svg).not.toContain('of window')
   })
 
   test('collects leaves at 30, 60 and 90%, as the far trees lose theirs', () => {
