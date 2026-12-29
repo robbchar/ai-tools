@@ -44,6 +44,7 @@ Subagent definitions that Claude hands work to; you don't call them yourself. In
 ### Commands
 
 - **`/git-remote`**: creates the GitHub remote, once the repo has a real README, license and contributing guide.
+- **`herdr-agent-state.sh`** (SessionStart): not in this repo. Herdr installs and updates it: `herdr integration install claude`.
 
 ### Hooks
 
