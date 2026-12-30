@@ -84,6 +84,7 @@ class Reviewer:
     home_files: dict[str, str]
     dbus_talk: tuple[str, ...]
     pass_env: tuple[str, ...]
+    plain_env: tuple[str, ...]
     ro_binds: tuple[str, ...]
     path: tuple[str, ...]
 
@@ -159,7 +160,7 @@ def parse_reviewer(name: str, value: object) -> Reviewer:
     if any(os.path.isabs(p) or ".." in Path(p).parts for p in home_files):
         raise DidNotRun(f"config: home_files in {s.where} needs paths inside the home folder")
     reviewer = Reviewer(name, command, timeout, home_files, s.texts("dbus_talk"), s.texts("pass_env"),
-                        s.binds(), s.path_entries())
+                        s.texts("plain_env"), s.binds(), s.path_entries())
     s.done()
     return reviewer
 
@@ -423,6 +424,14 @@ def run_setup(args: Sequence[str], project: Project, log: Path) -> str:
     return "ok" if project.setup else "none"
 
 
+def restore_git(work: Path, clean: Path) -> None:
+    """Swap the copy's .git for the clean one. Renames never follow a link that setup left there."""
+    planted = work / "repo/.git"
+    if os.path.lexists(planted):
+        planted.rename(work / "git-from-setup")
+    clean.rename(planted)
+
+
 # --- prompt and checks ------------------------------------------------------
 
 def build_prompt(project: Project, setup: str) -> str:
@@ -508,9 +517,10 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
     reviewer, scratch = project.reviewer, work / "scratch"
     if sys.platform != "linux":
         raise DidNotRun("the sandbox needs Linux")
-    if missing := [name for name in reviewer.pass_env if not os.environ.get(name)]:
-        raise DidNotRun(f"pass_env variable not set: {', '.join(missing)}")
+    if missing := [name for name in (*reviewer.pass_env, *reviewer.plain_env) if not os.environ.get(name)]:
+        raise DidNotRun(f"pass_env or plain_env variable not set: {', '.join(missing)}")
     secrets = {name: os.environ[name] for name in reviewer.pass_env}
+    plain = {name: os.environ[name] for name in reviewer.plain_env}
     if kind := find_secret(project.test_notes.encode()):
         raise DidNotRun(f"test_notes looks like it holds {kind}")
     prepare(work, reviewer)
@@ -532,7 +542,11 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
     logs = {name: work / name for name in ("review.md", "stderr.txt", "setup.log")}
     try:
         with keyring_bus(work, reviewer.dbus_talk) as bus:
+            if project.setup:
+                shutil.copytree(work / "repo/.git", work / "git")
             result.setup = run_setup(args, project, logs["setup.log"])
+            if project.setup:
+                restore_git(work, work / "git")
             probe = os.urandom(32)
             try:
                 with open(scratch / PROBE, "xb") as f:  # "x" refuses a link that setup left there
@@ -541,11 +555,13 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
                 raise DidNotRun(f"setup left a {PROBE} in scratch") from e
             command = fill_command(reviewer.command, build_prompt(project, result.setup))
             args = sandbox_args(work, project, bus=bool(bus))
+            no_git_config = {"GIT_CONFIG_GLOBAL": os.devnull}  # setup can write ~/.gitconfig
+            env = sandbox_env(project, plain | secrets | bus | no_git_config)
             timed_out, code = False, 0
             with logs["review.md"].open("wb") as reply, logs["stderr.txt"].open("wb") as errors:
                 try:
-                    code = run_sandboxed(args, command, sandbox_env(project, secrets | bus),
-                                         reviewer.timeout_minutes * 60, stdout=reply, stderr=errors).returncode
+                    code = run_sandboxed(args, command, env, reviewer.timeout_minutes * 60,
+                                         stdout=reply, stderr=errors).returncode
                 except subprocess.TimeoutExpired:
                     timed_out = True
         text, result.reply_complete = split_end(logs["review.md"].read_text(errors="replace"))

@@ -6,7 +6,8 @@
       "timeout_minutes": 25,
       "home_files": { ".gemini/antigravity-unified-session": "" },
       "dbus_talk": ["org.freedesktop.secrets"],
-      "pass_env": []
+      "pass_env": [],
+      "plain_env": []
     }
   },
   "projects": {

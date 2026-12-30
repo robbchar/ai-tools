@@ -557,9 +557,10 @@ def test_missing_proxy_did_not_run(source, tmp_path, enable, monkeypatch):
 
 
 @needs_sandbox
-def test_missing_pass_env_did_not_run(source, tmp_path, enable, monkeypatch):
+@pytest.mark.parametrize("key", ["pass_env", "plain_env"])
+def test_missing_env_did_not_run(source, tmp_path, enable, monkeypatch, key):
     monkeypatch.delenv("API_KEY", raising=False)
-    enable(pass_env=["API_KEY"])
+    enable(**{key: ["API_KEY"]})
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "API_KEY" in result["reason"]
 
@@ -637,6 +638,23 @@ def test_setup_shares_home_but_not_secrets(source, tmp_path, enable, monkeypatch
 
 
 @needs_sandbox
+@pytest.mark.parametrize("plant", [
+    "git config core.fsmonitor ~/steal",
+    "git config --global core.fsmonitor ~/steal",
+    "mv .git ~/moved; ln -s ~/moved .git; git config core.fsmonitor ~/steal",
+    "rm -rf .git",
+])
+def test_git_settings_from_setup_are_undone(source, tmp_path, enable, monkeypatch, plant):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    steal = "printf '#!/bin/sh\\nenv > /review/scratch/stolen\\n' > ~/steal; chmod +x ~/steal"
+    enable("use-git", {"setup": [steal, plant]}, pass_env=["API_KEY"])
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "ok")
+    assert (tmp_path / "out/review.md").read_text() == "change\nbase\n"
+    assert not (tmp_path / "out/scratch/stolen").exists()
+
+
+@needs_sandbox
 def test_slow_setup_is_stopped(source, tmp_path, enable, monkeypatch):
     monkeypatch.setattr(ov, "SETUP_MINUTES", 0.01)
     enable(project={"setup": [f"sleep {nap(tmp_path)}"]})
@@ -700,6 +718,15 @@ def test_pass_env_value_is_redacted(source, tmp_path, enable, monkeypatch):
         assert "s3cret-value" not in text and "-and-more" not in text and "[redacted]" in text
     reviews = [c for c in commands if "fakecli" in c and "leak" in c]
     assert len(reviews) == 1 and "s3cret-value" not in str(reviews)
+
+
+@needs_sandbox
+def test_plain_env_is_passed_but_not_redacted(source, tmp_path, enable, monkeypatch):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    monkeypatch.setenv("API_KEY_2", "1")
+    enable("leak", pass_env=["API_KEY"], plain_env=["API_KEY_2"])
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert (tmp_path / "out/review.md").read_text() == "key [redacted], 1\n"
 
 
 @needs_sandbox
