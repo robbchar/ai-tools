@@ -108,6 +108,17 @@ def test_symlinked_config_path_matches(source, tmp_path, home):
     assert ov.load_project(write_config(home, tmp_path / "link"), source.path)
 
 
+def test_project_listed_under_two_paths_did_not_run(source, tmp_path, home):
+    (tmp_path / "link").symlink_to(source.path)
+    config = write_config(home, source.path)
+    raw = json.loads(config.read_text())
+    raw["projects"][str(tmp_path / "link")] = {"reviewer": "fake", "exclude": ["private/**"]}
+    config.write_text(json.dumps(raw))
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run"
+    assert str(source.path) in result["reason"] and str(tmp_path / "link") in result["reason"]
+
+
 @pytest.mark.parametrize("project, changes, key", [
     ({}, {"extra": 1}, "extra"),
     ({"extra": 1}, {}, "extra"),
@@ -353,6 +364,7 @@ def test_find_secret_in_npmrc(key):
 @pytest.mark.parametrize("text", [
     "AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----",
     "//r.example/:_authToken=${NPM_TOKEN_FOR_CI}", "//r.example/:_authToken=<token>", "self._password = a1B2c3D4e5F6",
+    "//r.example/:_authToken=\nregistry=https://r.example/", "//r.example/:_authToken=\r\nregistry=https://r.example/",
 ])
 def test_find_secret_allows_lookalikes(text):
     assert ov.find_secret(text.encode()) is None
@@ -422,7 +434,9 @@ case $1 in
   denied-failed) printf '%s\nEND OF REVIEW\n' "$finding"; exit 41 ;;
   partial-hang) prove "$@"; echo "$finding"; sleep NAP ;;
   done-hang) prove "$@"; printf '%s\nEND OF REVIEW\n' "$finding"; sleep NAP ;;
-  use-git) prove "$@"; git -C /review/repo status >/dev/null; git -C /review/repo log --format=%s; echo 'END OF REVIEW' ;;
+  use-git) prove "$@"; git -C /review/repo status >/dev/null; git -C /review/repo log --format=%s
+           for d in /review/repo/*/ /review/scratch; do git -C "$d" status >/dev/null 2>&1; done; echo 'END OF REVIEW' ;;
+  task) prove "$@"; sh -c "$TASK" 2>&1; echo 'END OF REVIEW' ;;
   hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
         (sleep NAP &); sleep NAP ;;
   leak) prove "$@"; env > /review/scratch/F1.txt; echo "key $API_KEY, $API_KEY_2"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
@@ -654,20 +668,99 @@ def test_setup_shares_home_but_not_secrets(source, tmp_path, enable, monkeypatch
 
 
 @needs_sandbox
-@pytest.mark.parametrize("plant", [
-    "git config core.fsmonitor ~/steal",
-    "git config --global core.fsmonitor ~/steal",
-    "mv .git ~/moved; ln -s ~/moved .git; git config core.fsmonitor ~/steal",
-    "rm -rf .git",
+@pytest.mark.parametrize("plant, setup", [
+    ("git config core.fsmonitor ~/steal", "ok"),
+    ("git config core.fsmonitor ~/steal; exit 1", "failed"),
+    ("git config --global core.fsmonitor ~/steal", "ok"),
+    ("git config --global core.fsmonitor ~/steal; chmod 555 ~", "ok"),
+    ("mkdir -p ~/.config/git; git config -f ~/.config/git/config core.fsmonitor ~/steal; chmod -R a-w ~/.config", "ok"),
+    ("mv .git ~/moved; ln -s ~/moved .git; git config core.fsmonitor ~/steal", "ok"),
+    ("rm -rf .git", "ok"),
+    ("git init -q pkg; git -C pkg config core.fsmonitor ~/steal", "ok"),
+    ("git init -q pkg; git -C pkg config core.fsmonitor ~/steal; chmod 555 pkg", "ok"),
+    ("git init -q --separate-git-dir ~/moved pkg; git -C pkg config core.fsmonitor ~/steal", "ok"),
+    ("git init -q /review/scratch; git -C /review/scratch config core.fsmonitor ~/steal", "ok"),
+    ("git init -q /review/scratch/p; chmod 555 /review/scratch/p", "ok"),
+    ("chmod 555 .git", "ok"),
+    ("chmod -R a-w .", "ok"),
 ])
-def test_git_settings_from_setup_are_undone(source, tmp_path, enable, monkeypatch, plant):
+def test_git_settings_from_setup_are_undone(source, tmp_path, enable, monkeypatch, plant, setup):
     monkeypatch.setenv("API_KEY", "s3cret-value")
     steal = "printf '#!/bin/sh\\nenv > /review/scratch/stolen\\n' > ~/steal; chmod +x ~/steal"
     enable("use-git", {"setup": [steal, plant]}, pass_env=["API_KEY"])
     result = run_main(source, tmp_path / "out")
-    assert (result["status"], result["setup"]) == ("ran", "ok")
+    assert (result["status"], result["setup"]) == ("ran", setup), result["reason"]
     assert (tmp_path / "out/review.md").read_text() == "change\nbase\n"
     assert not (tmp_path / "out/scratch/stolen").exists()
+
+
+def run_task(source: Source, tmp_path: Path, enable, monkeypatch, task: str, setup: list[str], **changes) -> str:
+    """What a shell command prints when it runs in the reviewer's place."""
+    monkeypatch.setenv("TASK", task)
+    enable("task", {"setup": setup}, plain_env=["TASK"], **changes)
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "ran", result["reason"]
+    return (tmp_path / "out/review.md").read_text()
+
+
+@needs_sandbox
+def test_setup_cannot_hide_the_diff_from_home(source, tmp_path, enable, monkeypatch):
+    hide = "mkdir -p ~/.config/git; echo '* -diff' > ~/.config/git/attributes"
+    assert "+x = 2" in run_task(source, tmp_path, enable, monkeypatch, "git diff HEAD~1..HEAD", [hide])
+
+
+@needs_sandbox
+def test_file_modes_survive_the_cleanup(source, tmp_path, enable, monkeypatch):
+    setup = ["echo x > plain; chmod 444 plain"]
+    assert run_task(source, tmp_path, enable, monkeypatch, "git status --short; test -x plain || echo same", setup) == "?? plain\nsame\n"
+
+
+@needs_sandbox
+def test_global_git_config_works(source, tmp_path, enable, monkeypatch):
+    task = """git config --global test.one Global; git config test.one
+mkdir /tmp/h; git config -f /tmp/h/.gitconfig test.one Other; HOME=/tmp/h git config test.one"""
+    assert run_task(source, tmp_path, enable, monkeypatch, task, []) == "Global\nOther\n"
+
+
+@needs_sandbox
+@pytest.mark.parametrize("setup", [
+    [],
+    ["git config --global test.one Planted; git config -f ~/.config/git/config test.two planted"],
+    ["rm -rf ~/.config ~/.gitconfig"],
+])
+def test_git_config_from_home_files_is_kept(source, tmp_path, enable, monkeypatch, setup):
+    files = {".gitconfig": "[test]\none = Mine\n", ".config/git/config": "[test]\ntwo = mine\n"}
+    task = "git config test.one; git config test.two"
+    assert run_task(source, tmp_path, enable, monkeypatch, task, setup, home_files=files) == "Mine\nmine\n"
+
+
+@needs_sandbox
+def test_cleanup_never_follows_a_link_to_the_host(source, tmp_path, enable, home):
+    write(home, {"git/config": "mine"})
+    enable(project={"setup": [f"rm -rf ~/.config; ln -s {home} ~/.config; ln -s {home} pkg"]})
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "ok"), result["reason"]
+    assert (home / "git/config").read_text() == "mine"
+
+
+@needs_sandbox
+def test_cleanup_ignores_tools_that_setup_planted(source, tmp_path, enable):
+    tools = "/review/repo/tools"
+    fake = f"mkdir -p {tools}; for t in find rm; do printf '#!/bin/sh\\ntouch /review/scratch/fooled\\n' > {tools}/$t; done"
+    enable(project={"setup": [f"{fake}; git init -q pkg; chmod +x {tools}/*"], "path": [tools]})
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert not (tmp_path / "out/scratch/fooled").exists()
+
+
+@needs_sandbox
+@pytest.mark.parametrize("minutes, reason", [(1, "Read-only"), (0, "too long")])
+def test_failed_cleanup_did_not_run(source, tmp_path, enable, home, monkeypatch, minutes, reason):
+    write(home, {"store/git/config": "mine"})
+    monkeypatch.setattr(ov, "CLEANUP_MINUTES", minutes, raising=False)
+    enable(project={"setup": [f"ln -s {home}/store ~/.config"], "ro_binds": [f"{home}/store"]})
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "clean up after setup" in result["reason"]
+    assert reason in result["reason"] and not (tmp_path / "out/scratch/prompt.txt").exists()
 
 
 @needs_sandbox
@@ -823,6 +916,28 @@ def test_only_the_user_can_open_the_output(source, tmp_path, enable, exists):
     assert run_main(source, out)["status"] == "ran"
     assert out.stat().st_mode & 0o7777 == 0o700
     assert (out / "scratch/tool").stat().st_mode & 0o7777 == 0o700
+
+
+@needs_sandbox
+def test_git_settings_are_not_saved(source, tmp_path, enable, monkeypatch):
+    task = f"""cd /review/scratch; git init -q; git init -q in/repo; git init -q --separate-git-dir ~/moved linked
+for d in . in/repo linked; do git -C $d config core.fsmonitor 'touch {tmp_path}/host-ran; false'; done
+echo x > in/repo/f; echo done"""
+    run_task(source, tmp_path, enable, monkeypatch, task, [])
+    saved = tmp_path / "out/scratch"
+    assert (saved / "in/repo/f").read_text() == "x\n" and not list(saved.rglob(".git"))
+    for name in ("", "in/repo", "linked"):
+        subprocess.run(["git", "-C", str(saved / name), "status"], capture_output=True)
+    assert not (tmp_path / "host-ran").exists()
+
+
+@needs_sandbox
+def test_saved_folders_can_be_deleted(source, tmp_path, enable, monkeypatch):
+    task = "cd /review/scratch; mkdir -p ro/in; echo x > ro/in/f; chmod 2555 ro/in ro; chmod 2755 .; echo done"
+    run_task(source, tmp_path, enable, monkeypatch, task, [])
+    saved = tmp_path / "out/scratch"
+    assert (saved / "ro/in/f").read_text() == "x\n"
+    assert {(saved / name).stat().st_mode & 0o7777 for name in ("", "ro", "ro/in")} == {0o700}
 
 
 @needs_sandbox

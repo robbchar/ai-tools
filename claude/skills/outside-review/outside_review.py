@@ -40,16 +40,28 @@ SECRETS = {
     "a GitLab token": token(rb"glpat-", rb"[\w-]{20}"),
     "a Slack token": token(rb"xox[abeoprs]-", rb"[\w-]{10}"),
     "an npm token": token(rb"npm_", rb"[A-Za-z0-9]{36}"),
-    "an npm login": rb"//[^\s=]{1,200}:_(?:authToken|auth|password)\s*=\s*[\"']?[A-Za-z0-9+/=_.-]{12}",
+    "an npm login": rb"//[^\s=]{1,200}:_(?:authToken|auth|password)[ \t]*=[ \t]*[\"']?[A-Za-z0-9+/=_.-]{12}",
     "a Stripe live key": token(rb"[rs]k_live_", rb"[A-Za-z0-9]{20}"),
     "a Google API key": token(rb"AIza", rb"[\w-]{35}"),
     "an Anthropic key": token(rb"sk-ant-", rb"[\w-]{20}"),
     "an OpenAI key": token(rb"sk-", rb"(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}"),
 }
 COLD_PROMPT = Path(__file__).resolve().parent.parent / "full-review/cold-prompt.md"
-SETUP_MINUTES = 10
+SETUP_MINUTES, CLEANUP_MINUTES = 10, 5
 HOME = "/home/reviewer"
-REPO, SCRATCH, BUS = "/review/repo", "/review/scratch", "/run/review-bus"
+REPO, SCRATCH, BUS, HOME_FILES = "/review/repo", "/review/scratch", "/run/review-bus", "/run/home-files"
+# X leaves plain files non-executable, so git sees no mode changes
+CLEANUP = f"""set -e
+chmod -R u+rwX {REPO} {SCRATCH}
+chmod u+rwx ~
+[ ! -d ~/.config ] || chmod -R u+rwX ~/.config
+find {REPO} {SCRATCH} -name .git -prune -execdir rm -rf {{}} +
+rm -rf ~/.gitconfig ~/.config/git
+for name in .gitconfig .config/git; do
+  [ -e {HOME_FILES}/$name ] || continue
+  mkdir -p "$(dirname ~/$name)"
+  cp -R {HOME_FILES}/$name ~/$name
+done"""
 PROBE = ".probe"
 END = "END OF REVIEW"
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -199,10 +211,12 @@ def load_project(config: Path, repo: Path) -> Project | None:
     top.done()
     if not all(Path(k).expanduser().is_absolute() for k in projects):
         raise DidNotRun("config: projects need absolute paths")
-    entry = next((v for k, v in projects.items() if Path(k).expanduser().resolve() == checkout), None)
-    if entry is None:
+    keys = [k for k in projects if Path(k).expanduser().resolve() == checkout]
+    if not keys:
         return None
-    s = Section(entry, "the project's entry")
+    if len(keys) > 1:
+        raise DidNotRun(f"config: these projects are the same checkout: {', '.join(keys)}")
+    s = Section(projects[keys[0]], "the project's entry")
     name = s.text("reviewer")
     if name not in reviewers:
         raise DidNotRun(f"config: no reviewer named {name}")
@@ -436,12 +450,17 @@ def run_setup(args: Sequence[str], project: Project, log: Path) -> str:
     return "ok" if project.setup else "none"
 
 
-def restore_git(work: Path, clean: Path) -> None:
-    """Swap the copy's .git for the clean one. Renames never follow a link that setup left there."""
-    planted = work / "repo/.git"
-    if os.path.lexists(planted):
-        planted.rename(work / "git-from-setup")
-    clean.rename(planted)
+def clean_up_setup(work: Path, args: Sequence[str], project: Project) -> None:
+    """Drop the git folders and home git config that setup left, or stop. In the sandbox, a planted link can't reach the host."""
+    env = sandbox_env(project, {"PATH": "/usr/bin"})  # not the config's folders, which setup may have filled
+    try:
+        r = run_sandboxed([*args, "--ro-bind", str(work / "home-files"), HOME_FILES], ["/usr/bin/sh", "-c", CLEANUP], env,
+                          CLEANUP_MINUTES * 60, capture_output=True)
+    except subprocess.TimeoutExpired as e:
+        raise DidNotRun("couldn't clean up after setup: it took too long") from e
+    if r.returncode:
+        raise DidNotRun(f"couldn't clean up after setup: {r.stderr.decode(errors='replace').strip()[-500:]}")
+    (work / "git").rename(work / "repo/.git")
 
 
 # --- prompt and checks ------------------------------------------------------
@@ -507,11 +526,12 @@ def stops(how: int) -> Iterator[None]:
 
 
 def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> None:
-    """Copy out the repro files. Links, pipes and huge files are left behind."""
+    """Copy out the repro files. Links, pipes, huge files and .git are left behind."""
     def unwanted(folder: str, names: list[str]) -> list[str]:
         found = {name: os.lstat(os.path.join(folder, name)) for name in names}
         return [name for name, s in found.items()
-                if not stat.S_ISDIR(s.st_mode) and not (stat.S_ISREG(s.st_mode) and s.st_size <= MAX_SAVED_FILE)]
+                if name == ".git"  # its config could run a command when the user runs git there
+                or not stat.S_ISDIR(s.st_mode) and not (stat.S_ISREG(s.st_mode) and s.st_size <= MAX_SAVED_FILE)]
 
     def copy(source_file: str, dest_file: str) -> None:
         Path(dest_file).write_bytes(redact(Path(source_file).read_bytes()))
@@ -521,6 +541,9 @@ def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> 
         shutil.copytree(source, dest, ignore=unwanted, copy_function=copy)
     except (OSError, RecursionError):
         print("some scratch files couldn't be saved", file=sys.stderr)
+    with contextlib.suppress(OSError, RecursionError):
+        for folder, _, _ in os.walk(dest):
+            os.chmod(folder, 0o700)  # a read-only folder would stop the user deleting the output
 
 
 def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatched: Sequence[str], out: Path,
@@ -556,9 +579,10 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
         with keyring_bus(work, reviewer.dbus_talk) as bus:
             if project.setup:
                 shutil.copytree(work / "repo/.git", work / "git")
+                shutil.copytree(work / "home", work / "home-files")
             result.setup = run_setup(args, project, logs["setup.log"])
             if project.setup:
-                restore_git(work, work / "git")
+                clean_up_setup(work, args, project)
             probe = os.urandom(32)
             try:
                 with open(scratch / PROBE, "xb") as f:  # "x" refuses a link that setup left there
@@ -567,8 +591,7 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
                 raise DidNotRun(f"setup left a {PROBE} in scratch") from e
             command = fill_command(reviewer.command, build_prompt(project, result.setup))
             args = sandbox_args(work, project, bus=bool(bus))
-            no_git_config = {"GIT_CONFIG_GLOBAL": os.devnull}  # setup can write ~/.gitconfig
-            env = sandbox_env(project, plain | secrets | bus | no_git_config)
+            env = sandbox_env(project, plain | secrets | bus)
             timed_out, code = False, 0
             with logs["review.md"].open("wb") as reply, logs["stderr.txt"].open("wb") as errors:
                 try:
