@@ -130,11 +130,13 @@ python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git
 | `did_not_run` | no review; `reason` says why. If the CLI had started, the code may still have been sent. It never falls back to running without the sandbox |
 | `off` | the project has no entry in your config |
 
+The output folder's `scratch/` holds files the reviewer wrote, so read them before you run them, and don't run git there: any `.git` is left out, but a bare repo isn't, and its settings can run commands on your machine.
+
 The example's other settings:
 
 | Setting | What it does |
 |---|---|
-| `setup` | commands to run first, such as installing packages. They share 10 minutes; if one fails, the review goes ahead without them |
+| `setup` | commands to run first, such as installing packages. They share 10 minutes; if one fails, the review goes ahead without them. Any repo they clone into the copy or scratch folder loses its `.git` |
 | `test_notes` | how to run the tests. It's added to the prompt |
 | `ro_binds`, `path` | extra folders the sandbox can read, and folders to add to its `PATH`. Node installed under your home folder needs both |
 | `timeout_minutes` | how long the CLI gets, not counting setup |
@@ -150,7 +152,7 @@ An exclusion that matches no file stops the run before anything is sent, since i
 
 - **Network.** The CLI needs it, so it can also reach dev servers on your machine and your local network. `setup` commands have it too.
 - **Some desktop services**, such as D-Bus, through Linux's abstract sockets, which come with the network.
-- **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access themselves, but they share the copy and home folder with the CLI. Code they install, such as a tool in `node_modules`, can use the CLI's keyring access and `pass_env` values if the CLI runs it later. Git settings and hooks that setup adds to the copy or home folder are dropped before the CLI starts.
+- **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access themselves, but they share the copy and home folder with the CLI. Code they install, such as a tool in `node_modules`, can use the CLI's keyring access and `pass_env` values if the CLI runs it later. Before the CLI starts, the script restores the copy's own `.git`, deletes any other `.git` in the copy or scratch folder, and resets `~/.gitconfig` and `~/.config/git` to what `home_files` sets. If it can't, the review doesn't run. That doesn't cover everything: setup can still leave a `.gitattributes` that hides part of the diff, turn a subfolder into a bare git repo with settings of its own, or link the copy to a repo in the home folder. So only run setup commands you trust.
 - **`pass_env` and `plain_env` values and `ro_binds` folders**, by design. `ro_binds` refuses your home folder itself, but a folder inside it shows its full path, username included.
 - **Basic facts about the machine**, such as the kernel's boot options, which can include a disk ID. Hiding them would stop `agy`'s own sandbox from starting.
 
