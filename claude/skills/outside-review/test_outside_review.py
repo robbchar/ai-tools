@@ -144,6 +144,13 @@ def test_malformed_config_did_not_run(source, tmp_path, home, text):
     assert result["status"] == "did_not_run" and "config" in result["reason"]
 
 
+def test_duplicate_config_key_did_not_run(source, tmp_path, home):
+    config = write_config(home, source.path, {"exclude": ["private/**"]})
+    config.write_text(config.read_text().replace('"exclude"', '"exclude": [], "exclude"'))
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "exclude" in result["reason"] and "twice" in result["reason"]
+
+
 def test_relative_project_path_did_not_run(source, tmp_path, home, monkeypatch):
     monkeypatch.chdir(source.path)
     write_config(home, Path("."))

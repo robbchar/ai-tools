@@ -174,11 +174,21 @@ def main_checkout(repo: Path) -> Path:
     return common.parent if common.name == ".git" else common
 
 
+def no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object. By default json keeps only the last of two equal keys, so an exclude list could vanish."""
+    values: dict[str, object] = {}
+    for key, value in pairs:
+        if key in values:
+            raise DidNotRun(f"config: {key} is there twice in one object")
+        values[key] = value
+    return values
+
+
 def load_project(config: Path, repo: Path) -> Project | None:
     """The repo's entry, or None when the user hasn't enabled it."""
     checkout = main_checkout(repo)
     try:
-        raw: object = json.loads(config.read_text())
+        raw: object = json.loads(config.read_text(), object_pairs_hook=no_duplicates)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
