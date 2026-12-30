@@ -144,6 +144,13 @@ def test_malformed_config_did_not_run(source, tmp_path, home, text):
     assert result["status"] == "did_not_run" and "config" in result["reason"]
 
 
+def test_duplicate_config_key_did_not_run(source, tmp_path, home):
+    config = write_config(home, source.path, {"exclude": ["private/**"]})
+    config.write_text(config.read_text().replace('"exclude"', '"exclude": [], "exclude"'))
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == "did_not_run" and "exclude" in result["reason"] and "twice" in result["reason"]
+
+
 def test_relative_project_path_did_not_run(source, tmp_path, home, monkeypatch):
     monkeypatch.chdir(source.path)
     write_config(home, Path("."))
@@ -254,10 +261,11 @@ def test_exclude_patterns(source, tmp_path, pattern, dropped):
 
 def test_default_excludes_always_apply(source, tmp_path):
     source.head = source.commit(dict.fromkeys(
-        (".env", "a/.env.local", "a/.env.d/x", "a/DATA.CSV", "t.tfvars", "k.pem", "k.key", "d.parquet", "d.jsonl"), "x"))
+        (".env", "a/.env.local", "a/.env.d/x", "a/prod.env", "a/DATA.CSV", "t.tfvars", "t.tfstate", "t.tfstate.backup",
+         "k.pem", "k.key", "k.p12", "k.pfx", "k.jks", "d.parquet", "d.jsonl"), "x"))
     source.head = source.commit({"app.py": "x = 4\n"})
     dest, copy = copy_of(source, tmp_path)
-    assert tracked(dest, "HEAD") == {"app.py"} and len(copy.omitted_changed_files) == 9
+    assert tracked(dest, "HEAD") == {"app.py"} and len(copy.omitted_changed_files) == 15
 
 
 @pytest.mark.parametrize("pattern", ["/abs", "../x", "a/../b", ":x", ":(top)x", "", "/", "./"])
@@ -310,40 +318,56 @@ def test_changed_submodule_is_reported(source, tmp_path):
 
 
 TOKENS = {  # joined here so this file holds no token itself
-    "private key": "-----BEGIN RSA " + "PRIVATE KEY-----",
-    "AWS": "AKIA" + "Q7RSTUVWXYZ23456",
-    "GitHub": "ghp_" + "a1B2" * 9,
-    "GitHub fine-grained": "github_pat_" + "a1B2" * 12,
-    "GitLab": "glpat-" + "a1B2" * 5,
-    "Slack": "xoxb-" + "1234567890-abcdef",
-    "npm": "npm_" + "a1B2" * 9,
-    "Stripe": "sk_live_" + "a1B2" * 6,
-    "Google": "AIza" + "a1B2c" * 7,
-    "Anthropic": "sk-ant-" + "a1B2" * 6,
-    "OpenAI": "sk-proj-" + "a1B2" * 6,
+    "RSA key": ("a private key", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+    "PKCS#8 key": ("a private key", "-----BEGIN " + "PRIVATE KEY-----"),
+    **{prefix: ("an AWS access key", prefix + "Q7RSTUVWXYZ23456") for prefix in ("AKIA", "ASIA")},
+    **{prefix: ("a GitHub token", prefix + "a1B2" * 9) for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")},
+    "github_pat_": ("a GitHub token", "github_pat_" + "a1B2" * 12),
+    "glpat-": ("a GitLab token", "glpat-" + "a1_-" * 5),
+    **{f"xox{c}-": ("a Slack token", f"xox{c}-" + "1234567890-abcdef") for c in "abeoprs"},
+    "npm_": ("an npm token", "npm_" + "a1B2" * 9),
+    **{prefix: ("a Stripe live key", prefix + "a1B2" * 6) for prefix in ("sk_live_", "rk_live_")},
+    "AIza": ("a Google API key", "AIza" + "a1B2c" * 7),
+    "sk-ant-": ("an Anthropic key", "sk-ant-" + "a1B2" * 6),
+    **{prefix: ("an OpenAI key", prefix + "a1B2" * 6) for prefix in ("sk-", "sk-proj-", "sk-svcacct-")},
 }
 
 
-@pytest.mark.parametrize("kind", TOKENS)
-def test_find_secret(kind):
-    assert ov.find_secret(f"key = '{TOKENS[kind]}'\n".encode())
+@pytest.mark.parametrize("name", TOKENS)
+def test_find_secret(name):
+    kind, token = TOKENS[name]
+    assert ov.find_secret(f"key = '{token}'\n".encode()) == kind
 
 
-@pytest.mark.parametrize("text", ["AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----"])
+@pytest.mark.parametrize("before", [r"\n", r"\t", "%3D", r"\u003d", r"\x3d", "A\0"])
+def test_find_secret_right_after_an_escape(before):
+    missed = [name for name, (kind, token) in TOKENS.items() if ov.find_secret(f"{before}{token}".encode()) != kind]
+    assert missed == []
+
+
+@pytest.mark.parametrize("key", ["_authToken", "_auth", "_password"])
+def test_find_secret_in_npmrc(key):
+    assert ov.find_secret(f"registry=https://r.example/\n//r.example/npm/:{key}=a1B2c3D4e5F6==\n".encode()) == "an npm login"
+
+
+@pytest.mark.parametrize("text", [
+    "AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----",
+    "//r.example/:_authToken=${NPM_TOKEN_FOR_CI}", "//r.example/:_authToken=<token>", "self._password = a1B2c3D4e5F6",
+])
 def test_find_secret_allows_lookalikes(text):
     assert ov.find_secret(text.encode()) is None
 
 
 def test_find_secret_reads_utf_16_and_stays_fast():
-    assert ov.find_secret(TOKENS["GitHub"].encode("utf-16"))
+    assert ov.find_secret(TOKENS["ghp_"][1].encode("utf-16"))
     start = time.monotonic()
-    assert ov.find_secret(b"sk-" * 40_000) is None
+    assert ov.find_secret(b"sk-" * 40_000) is None and ov.find_secret(b"//a:" * 100_000) is None
     assert time.monotonic() - start < 5
 
 
 @pytest.mark.parametrize("where", ["base", "head"])
 def test_secret_in_either_commit_stops(source, tmp_path, where):
-    token = TOKENS["GitHub"]
+    token = TOKENS["ghp_"][1]
     source.base = source.commit({"conf.py": token if where == "base" else "clean"})
     source.head = source.commit({"conf.py": token if where == "head" else "clean"})
     with pytest.raises(ov.DidNotRun) as stop:
@@ -392,6 +416,13 @@ case $1 in
   cut-off) prove "$@"; echo "$finding, END OF REVIEW is not the last line"; echo 'P2 app' ;;
   empty) prove "$@"; echo 'some detail' >&2; exit 3 ;;
   error) echo 'Error: quota exceeded' ;;
+  failed) echo 'Error: not logged in'; exit 41 ;;
+  cut-off-failed) prove "$@"; echo "$finding"; exit 41 ;;
+  ok-failed) prove "$@"; printf '%s\nEND OF REVIEW\n' "$finding"; exit 41 ;;
+  denied-failed) printf '%s\nEND OF REVIEW\n' "$finding"; exit 41 ;;
+  partial-hang) prove "$@"; echo "$finding"; sleep NAP ;;
+  done-hang) prove "$@"; printf '%s\nEND OF REVIEW\n' "$finding"; sleep NAP ;;
+  use-git) prove "$@"; git -C /review/repo status >/dev/null; git -C /review/repo log --format=%s; echo 'END OF REVIEW' ;;
   hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
         (sleep NAP &); sleep NAP ;;
   leak) prove "$@"; env > /review/scratch/F1.txt; echo "key $API_KEY, $API_KEY_2"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
@@ -472,6 +503,33 @@ def test_timeout_did_not_run(source, tmp_path, enable):
 
 
 @needs_sandbox
+@pytest.mark.parametrize("behavior, status, reason", [
+    ("done-hang", "ran", ""),
+    ("partial-hang", "incomplete", "reply was cut off after 0.02 minutes"),
+])
+def test_timeout_keeps_a_reply(source, tmp_path, enable, behavior, status, reason):
+    enable(behavior, timeout_minutes=0.02)
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["reason"]) == (status, reason)
+    assert (tmp_path / "out/review.md").read_text() == "P1 app.py:1 is wrong\n"
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+@pytest.mark.parametrize("behavior, status", [
+    ("failed", "did_not_run"),
+    ("cut-off-failed", "incomplete"),
+    ("denied-failed", "incomplete"),
+    ("ok-failed", "ran"),
+])
+def test_exit_code_is_reported(source, tmp_path, enable, behavior, status):
+    enable(behavior)
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == status and "41" in result["reason"]
+    assert (tmp_path / "out/review.md").read_text()
+
+
+@needs_sandbox
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_stopping_the_script_cleans_up(source, tmp_path, enable, stop):
     has_bus = shutil.which("xdg-dbus-proxy") and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
@@ -515,9 +573,10 @@ def test_missing_proxy_did_not_run(source, tmp_path, enable, monkeypatch):
 
 
 @needs_sandbox
-def test_missing_pass_env_did_not_run(source, tmp_path, enable, monkeypatch):
+@pytest.mark.parametrize("key", ["pass_env", "plain_env"])
+def test_missing_env_did_not_run(source, tmp_path, enable, monkeypatch, key):
     monkeypatch.delenv("API_KEY", raising=False)
-    enable(pass_env=["API_KEY"])
+    enable(**{key: ["API_KEY"]})
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "API_KEY" in result["reason"]
 
@@ -595,6 +654,23 @@ def test_setup_shares_home_but_not_secrets(source, tmp_path, enable, monkeypatch
 
 
 @needs_sandbox
+@pytest.mark.parametrize("plant", [
+    "git config core.fsmonitor ~/steal",
+    "git config --global core.fsmonitor ~/steal",
+    "mv .git ~/moved; ln -s ~/moved .git; git config core.fsmonitor ~/steal",
+    "rm -rf .git",
+])
+def test_git_settings_from_setup_are_undone(source, tmp_path, enable, monkeypatch, plant):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    steal = "printf '#!/bin/sh\\nenv > /review/scratch/stolen\\n' > ~/steal; chmod +x ~/steal"
+    enable("use-git", {"setup": [steal, plant]}, pass_env=["API_KEY"])
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["setup"]) == ("ran", "ok")
+    assert (tmp_path / "out/review.md").read_text() == "change\nbase\n"
+    assert not (tmp_path / "out/scratch/stolen").exists()
+
+
+@needs_sandbox
 def test_slow_setup_is_stopped(source, tmp_path, enable, monkeypatch):
     monkeypatch.setattr(ov, "SETUP_MINUTES", 0.01)
     enable(project={"setup": [f"sleep {nap(tmp_path)}"]})
@@ -661,10 +737,20 @@ def test_pass_env_value_is_redacted(source, tmp_path, enable, monkeypatch):
 
 
 @needs_sandbox
+def test_plain_env_is_passed_but_not_redacted(source, tmp_path, enable, monkeypatch):
+    monkeypatch.setenv("API_KEY", "s3cret-value")
+    monkeypatch.setenv("API_KEY_2", "1")
+    enable("leak", pass_env=["API_KEY"], plain_env=["API_KEY_2"])
+    assert run_main(source, tmp_path / "out")["status"] == "ran"
+    assert (tmp_path / "out/review.md").read_text() == "key [redacted], 1\n"
+
+
+@needs_sandbox
 def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
     source.head = source.commit({"private/plan.md": "x", "app.py": "x = 9\n"})
     enable(project={"exclude": ["private/**"], "test_notes": "Run: pytest <file> {scratch}"})
-    result = run_main(source, tmp_path / "out", "--exclude", "secretive", "--exclude", "app.p")
+    result = run_main(source, tmp_path / "out", "--exclude", "secretive", "--exclude", "app.p",
+                      "--allow-unmatched", "secretive", "--allow-unmatched", "app.p")
     prompt = (tmp_path / "out/scratch/prompt.txt").read_text()
     assert result["omitted_changed_files"] == ["private/plan.md"]
     assert result["unmatched_excludes"] == ["secretive", "app.p"]
@@ -675,8 +761,19 @@ def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
 
 
 @needs_sandbox
+@pytest.mark.parametrize("pattern", ["dta/**", "*.{txt,db}"])
+def test_unmatched_exclusion_stops_before_anything_runs(source, tmp_path, enable, pattern):
+    source.head = source.commit({"data/customers.txt": "PRIVATE", "app.py": "x = 9\n"})
+    enable(project={"exclude": [pattern], "setup": ["true"]})
+    result = run_main(source, tmp_path / "out", "--exclude", "typo", "--exclude", "fine", "--allow-unmatched", "fine")
+    assert result["status"] == "did_not_run" and f"{pattern}, typo." in result["reason"]
+    assert result["unmatched_excludes"] == [pattern, "typo", "fine"]
+    assert os.listdir(tmp_path / "out") == ["result.json"]
+
+
+@needs_sandbox
 def test_secret_in_test_notes_stops(source, tmp_path, enable):
-    enable(project={"test_notes": f"use {TOKENS['npm']}"})
+    enable(project={"test_notes": f"use {TOKENS['npm_'][1]}"})
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "test_notes" in result["reason"]
     assert not (tmp_path / "out/scratch/prompt.txt").exists()
@@ -714,6 +811,18 @@ def test_scratch_links_and_pipes_are_not_saved(source, tmp_path, enable, home):
     saved = tmp_path / "out/scratch"
     assert (saved / "ok/f").read_text() == "x\n"
     assert not os.path.lexists(saved / "link") and not (saved / "pipe").exists()
+
+
+@needs_sandbox
+@pytest.mark.parametrize("exists", [False, True])
+def test_only_the_user_can_open_the_output(source, tmp_path, enable, exists):
+    out = tmp_path / "out"
+    if exists:
+        out.mkdir(mode=0o755)
+    enable(project={"setup": ["cd /review/scratch; echo x > tool; chmod 6755 tool"]})
+    assert run_main(source, out)["status"] == "ran"
+    assert out.stat().st_mode & 0o7777 == 0o700
+    assert (out / "scratch/tool").stat().st_mode & 0o7777 == 0o700
 
 
 @needs_sandbox
@@ -761,7 +870,7 @@ def test_missing_git_did_not_run(source, tmp_path, enable, monkeypatch):
 @needs_sandbox
 def test_undecodable_file_name_is_reported(source, tmp_path, enable):
     enable()
-    (source.path / os.fsdecode(b"bad\xff.txt")).write_text(TOKENS["npm"])
+    (source.path / os.fsdecode(b"bad\xff.txt")).write_text(TOKENS["npm_"][1])
     source.head = source.commit({})
     run = script(source, tmp_path / "out", PYTHONUTF8="1")
     output, errors = run.communicate(timeout=30)

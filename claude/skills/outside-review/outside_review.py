@@ -22,18 +22,29 @@ from pathlib import Path
 from typing import IO
 
 DEFAULT_CONFIG = "~/.config/ai-tools/outside-review.json"
-DEFAULT_EXCLUDES = (".env*", "*.tfvars", "*.pem", "*.key", "*.parquet", "*.csv", "*.jsonl")
+DEFAULT_EXCLUDES = (".env*", "*.env", "*.tfvars", "*.tfstate", "*.tfstate.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks",
+                    "*.parquet", "*.csv", "*.jsonl")
+# A word boundary, or an escape that ends in a letter or digit: \n, \x3d, \u003d, %3D
+START = rb"(?:\b|(?<=\\[nrtbf])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
+
+
+def token(prefix: bytes, rest: bytes) -> bytes:
+    """A pattern for a token. Looking ahead for the prefix first keeps START's lookbehinds from slowing the search."""
+    return rb"(?=%s)%s(?:%s)%s" % (prefix, START, prefix, rest)
+
+
 SECRETS = {
     "a private key": rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY",
-    "an AWS access key": rb"\b(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}\b",
-    "a GitHub token": rb"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40})",
-    "a GitLab token": rb"\bglpat-[\w-]{20}",
-    "a Slack token": rb"\bxox[abeoprs]-[\w-]{10}",
-    "an npm token": rb"\bnpm_[A-Za-z0-9]{36}",
-    "a Stripe live key": rb"\b[rs]k_live_[A-Za-z0-9]{20}",
-    "a Google API key": rb"\bAIza[\w-]{35}",
-    "an Anthropic key": rb"\bsk-ant-[\w-]{20}",
-    "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}",
+    "an AWS access key": token(rb"AKIA|ASIA", rb"(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}\b"),
+    "a GitHub token": token(rb"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}", b""),
+    "a GitLab token": token(rb"glpat-", rb"[\w-]{20}"),
+    "a Slack token": token(rb"xox[abeoprs]-", rb"[\w-]{10}"),
+    "an npm token": token(rb"npm_", rb"[A-Za-z0-9]{36}"),
+    "an npm login": rb"//[^\s=]{1,200}:_(?:authToken|auth|password)\s*=\s*[\"']?[A-Za-z0-9+/=_.-]{12}",
+    "a Stripe live key": token(rb"[rs]k_live_", rb"[A-Za-z0-9]{20}"),
+    "a Google API key": token(rb"AIza", rb"[\w-]{35}"),
+    "an Anthropic key": token(rb"sk-ant-", rb"[\w-]{20}"),
+    "an OpenAI key": token(rb"sk-", rb"(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}"),
 }
 COLD_PROMPT = Path(__file__).resolve().parent.parent / "full-review/cold-prompt.md"
 SETUP_MINUTES = 10
@@ -75,6 +86,7 @@ class Reviewer:
     home_files: dict[str, str]
     dbus_talk: tuple[str, ...]
     pass_env: tuple[str, ...]
+    plain_env: tuple[str, ...]
     ro_binds: tuple[str, ...]
     path: tuple[str, ...]
 
@@ -150,7 +162,7 @@ def parse_reviewer(name: str, value: object) -> Reviewer:
     if any(os.path.isabs(p) or ".." in Path(p).parts for p in home_files):
         raise DidNotRun(f"config: home_files in {s.where} needs paths inside the home folder")
     reviewer = Reviewer(name, command, timeout, home_files, s.texts("dbus_talk"), s.texts("pass_env"),
-                        s.binds(), s.path_entries())
+                        s.texts("plain_env"), s.binds(), s.path_entries())
     s.done()
     return reviewer
 
@@ -162,11 +174,21 @@ def main_checkout(repo: Path) -> Path:
     return common.parent if common.name == ".git" else common
 
 
+def no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object. By default json keeps only the last of two equal keys, so an exclude list could vanish."""
+    values: dict[str, object] = {}
+    for key, value in pairs:
+        if key in values:
+            raise DidNotRun(f"config: {key} is there twice in one object")
+        values[key] = value
+    return values
+
+
 def load_project(config: Path, repo: Path) -> Project | None:
     """The repo's entry, or None when the user hasn't enabled it."""
     checkout = main_checkout(repo)
     try:
-        raw: object = json.loads(config.read_text())
+        raw: object = json.loads(config.read_text(), object_pairs_hook=no_duplicates)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
@@ -229,8 +251,8 @@ def resolve_commit(repo: Path, name: str) -> str:
 
 def find_secret(data: bytes) -> str | None:
     """The kind of secret in the data. Never the match itself."""
-    data = data.replace(b"\0", b"")  # so UTF-16 text is searched too
-    return next((kind for kind, pattern in SECRETS.items() if re.search(pattern, data)), None)
+    views = {data, data.replace(b"\0", b"")}  # without NULs, UTF-16 text is searched too
+    return next((kind for kind, pattern in SECRETS.items() if any(re.search(pattern, v) for v in views)), None)
 
 
 def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: Path) -> Copy:
@@ -414,6 +436,14 @@ def run_setup(args: Sequence[str], project: Project, log: Path) -> str:
     return "ok" if project.setup else "none"
 
 
+def restore_git(work: Path, clean: Path) -> None:
+    """Swap the copy's .git for the clean one. Renames never follow a link that setup left there."""
+    planted = work / "repo/.git"
+    if os.path.lexists(planted):
+        planted.rename(work / "git-from-setup")
+    clean.rename(planted)
+
+
 # --- prompt and checks ------------------------------------------------------
 
 def build_prompt(project: Project, setup: str) -> str:
@@ -485,7 +515,7 @@ def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> 
 
     def copy(source_file: str, dest_file: str) -> None:
         Path(dest_file).write_bytes(redact(Path(source_file).read_bytes()))
-        shutil.copymode(source_file, dest_file)
+        os.chmod(dest_file, os.stat(source_file).st_mode & 0o700)
 
     try:
         shutil.copytree(source, dest, ignore=unwanted, copy_function=copy)
@@ -493,14 +523,16 @@ def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> 
         print("some scratch files couldn't be saved", file=sys.stderr)
 
 
-def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, work: Path, result: Result) -> None:
+def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatched: Sequence[str], out: Path,
+           work: Path, result: Result) -> None:
     """Copy, sandbox, set up, run and check. Fills in the result, or raises DidNotRun."""
     reviewer, scratch = project.reviewer, work / "scratch"
     if sys.platform != "linux":
         raise DidNotRun("the sandbox needs Linux")
-    if missing := [name for name in reviewer.pass_env if not os.environ.get(name)]:
-        raise DidNotRun(f"pass_env variable not set: {', '.join(missing)}")
+    if missing := [name for name in (*reviewer.pass_env, *reviewer.plain_env) if not os.environ.get(name)]:
+        raise DidNotRun(f"pass_env or plain_env variable not set: {', '.join(missing)}")
     secrets = {name: os.environ[name] for name in reviewer.pass_env}
+    plain = {name: os.environ[name] for name in reviewer.plain_env}
     if kind := find_secret(project.test_notes.encode()):
         raise DidNotRun(f"test_notes looks like it holds {kind}")
     prepare(work, reviewer)
@@ -510,6 +542,9 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
     result.base, result.head = (resolve_commit(repo, c) for c in (result.base, result.head))
     copy = build_copy(repo, result.base, result.head, [*project.exclude, *excludes], work / "repo")
     result.omitted_changed_files, result.unmatched_excludes = copy.omitted_changed_files, copy.unmatched_excludes
+    if typos := [p for p in copy.unmatched_excludes if p not in allow_unmatched]:
+        raise DidNotRun(f"nothing was sent, because these exclusions match no file: {', '.join(typos)}. "
+                        "Correct each one, or repeat it with --allow-unmatched")
 
     def redact(data: bytes) -> bytes:
         for value in sorted(secrets.values(), key=len, reverse=True):
@@ -519,7 +554,11 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
     logs = {name: work / name for name in ("review.md", "stderr.txt", "setup.log")}
     try:
         with keyring_bus(work, reviewer.dbus_talk) as bus:
+            if project.setup:
+                shutil.copytree(work / "repo/.git", work / "git")
             result.setup = run_setup(args, project, logs["setup.log"])
+            if project.setup:
+                restore_git(work, work / "git")
             probe = os.urandom(32)
             try:
                 with open(scratch / PROBE, "xb") as f:  # "x" refuses a link that setup left there
@@ -528,11 +567,13 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
                 raise DidNotRun(f"setup left a {PROBE} in scratch") from e
             command = fill_command(reviewer.command, build_prompt(project, result.setup))
             args = sandbox_args(work, project, bus=bool(bus))
+            no_git_config = {"GIT_CONFIG_GLOBAL": os.devnull}  # setup can write ~/.gitconfig
+            env = sandbox_env(project, plain | secrets | bus | no_git_config)
             timed_out, code = False, 0
             with logs["review.md"].open("wb") as reply, logs["stderr.txt"].open("wb") as errors:
                 try:
-                    code = run_sandboxed(args, command, sandbox_env(project, secrets | bus),
-                                         reviewer.timeout_minutes * 60, stdout=reply, stderr=errors).returncode
+                    code = run_sandboxed(args, command, env, reviewer.timeout_minutes * 60,
+                                         stdout=reply, stderr=errors).returncode
                 except subprocess.TimeoutExpired:
                     timed_out = True
         text, result.reply_complete = split_end(logs["review.md"].read_text(errors="replace"))
@@ -545,13 +586,16 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
                 (out / name).write_bytes(redact(log.read_bytes()))
         save_scratch(scratch, out / "scratch", redact)
 
-    if timed_out:
-        raise DidNotRun(f"no finished reply after {reviewer.timeout_minutes} minutes")
+    limit = f" after {reviewer.timeout_minutes} minutes" if timed_out else ""
     if not text:
-        raise DidNotRun(f"empty reply (exit {code}); see stderr.txt")
+        raise DidNotRun(f"no reply{limit}" if timed_out else f"empty reply (exit {code}); see stderr.txt")
+    if code and not result.commands_ran and not result.reply_complete:
+        raise DidNotRun(f"the CLI failed (exit {code}); see review.md and stderr.txt")
     problems = [problem for ok, problem in ((result.commands_ran, "couldn't run commands"),
-                                            (result.reply_complete, "reply was cut off")) if not ok]
+                                            (result.reply_complete, f"reply was cut off{limit}")) if not ok]
     result.status = "incomplete" if problems else "ran"
+    if code:
+        problems.append(f"the CLI exited with {code}")
     result.reason = " and ".join(problems)
 
 
@@ -562,12 +606,15 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--out", type=Path, required=True, help="a new or empty folder for the results")
     parser.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="never send these files")
+    parser.add_argument("--allow-unmatched", action="append", default=[], metavar="PATTERN",
+                        help="go ahead although this exclusion matches no file")
     parser.add_argument("--config", type=Path, default=Path(DEFAULT_CONFIG).expanduser())
     args = parser.parse_args(argv)
     out: Path = args.out.absolute()
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         parser.error(f"--out must be a new or empty folder: {out}")
     out.mkdir(parents=True, exist_ok=True)
+    out.chmod(0o700)  # the review quotes the code
     result = Result(args.base, args.head, str(out / "scratch"))
     with stops(signal.SIG_BLOCK):  # so a stop can interrupt the review, but not the cleanup
         try:
@@ -579,7 +626,7 @@ def main(argv: Sequence[str]) -> int:
                 work = Path(tempfile.mkdtemp(prefix="outside-review-"))
                 try:
                     with stops(signal.SIG_UNBLOCK):
-                        review(project, args.repo, args.exclude, out, work, result)
+                        review(project, args.repo, args.exclude, args.allow_unmatched, out, work, result)
                 finally:
                     remove(work)
         except DidNotRun as e:

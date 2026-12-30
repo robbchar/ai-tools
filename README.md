@@ -109,7 +109,7 @@ Asks an AI CLI from another vendor to review a change, using the same prompt as 
 python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git merge-base origin/main HEAD)" --head HEAD --out /tmp/outside-review
 ```
 
-`result.json` in the output folder says what happened, and `review.md` holds the reply:
+`result.json` in the output folder says what happened, and `review.md` holds the reply. Only you can open that folder:
 
 | Status | Means |
 |---|---|
@@ -126,16 +126,20 @@ The example's other settings:
 | `test_notes` | how to run the tests. It's added to the prompt |
 | `ro_binds`, `path` | extra folders the sandbox can read, and folders to add to its `PATH`. Node installed under your home folder needs both |
 | `timeout_minutes` | how long the CLI gets, not counting setup |
+| `pass_env` | variables to pass to the CLI, such as an API key. Their values are replaced with `[redacted]` wherever they appear in the saved output |
+| `plain_env` | variables to pass that aren't secret, such as a region or `1`. Their values stay in the output, so they can't garble the review |
 | `home_files` | files to create in the sandbox's empty home folder. `agy` needs the one shown to find its login |
 
-**What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.tfvars`, `*.pem`, `*.key`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
+**What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.env`, `*.tfvars`, `*.tfstate`, `*.tfstate.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
+
+An exclusion that matches no file stops the run before anything is sent, since it may be a typo. Correct it, or, if git just doesn't track that path, repeat the pattern with `--allow-unmatched`. Braces don't work: write `*.{xlsx,db}` as two patterns.
 
 **What the sandbox allows:** the CLI gets the copy, an empty home folder, a scratch folder, and read-only `/usr` and `ro_binds`. Some things stay exposed:
 
 - **Network.** The CLI needs it, so it can also reach dev servers on your machine and your local network. `setup` commands have it too.
 - **Some desktop services**, such as D-Bus, through Linux's abstract sockets, which come with the network.
-- **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access.
-- **`pass_env` values and `ro_binds` folders**, by design. `ro_binds` refuses your home folder itself, but a folder inside it shows its full path, username included.
+- **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access themselves, but they share the copy and home folder with the CLI. Code they install, such as a tool in `node_modules`, can use the CLI's keyring access and `pass_env` values if the CLI runs it later. Git settings and hooks that setup adds to the copy or home folder are dropped before the CLI starts.
+- **`pass_env` and `plain_env` values and `ro_binds` folders**, by design. `ro_binds` refuses your home folder itself, but a folder inside it shows its full path, username included.
 - **Basic facts about the machine**, such as the kernel's boot options, which can include a disk ID. Hiding them would stop `agy`'s own sandbox from starting.
 
 Your username, hostname and project path are otherwise hidden, unless your `TMPDIR` is inside your home folder.
