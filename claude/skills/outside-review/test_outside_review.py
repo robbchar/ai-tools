@@ -814,6 +814,18 @@ def test_scratch_links_and_pipes_are_not_saved(source, tmp_path, enable, home):
 
 
 @needs_sandbox
+@pytest.mark.parametrize("exists", [False, True])
+def test_only_the_user_can_open_the_output(source, tmp_path, enable, exists):
+    out = tmp_path / "out"
+    if exists:
+        out.mkdir(mode=0o755)
+    enable(project={"setup": ["cd /review/scratch; echo x > tool; chmod 6755 tool"]})
+    assert run_main(source, out)["status"] == "ran"
+    assert out.stat().st_mode & 0o7777 == 0o700
+    assert (out / "scratch/tool").stat().st_mode & 0o7777 == 0o700
+
+
+@needs_sandbox
 def test_a_cli_can_start_its_own_sandbox(source, tmp_path, enable):
     enable(project={"setup": ["bwrap --unshare-all --ro-bind / / --proc /proc true"]})
     result = run_main(source, tmp_path / "out")

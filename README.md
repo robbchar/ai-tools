@@ -109,7 +109,7 @@ Asks an AI CLI from another vendor to review a change, using the same prompt as 
 python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git merge-base origin/main HEAD)" --head HEAD --out /tmp/outside-review
 ```
 
-`result.json` in the output folder says what happened, and `review.md` holds the reply:
+`result.json` in the output folder says what happened, and `review.md` holds the reply. Only you can open that folder:
 
 | Status | Means |
 |---|---|

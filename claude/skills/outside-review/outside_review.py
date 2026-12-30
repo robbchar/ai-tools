@@ -515,7 +515,7 @@ def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> 
 
     def copy(source_file: str, dest_file: str) -> None:
         Path(dest_file).write_bytes(redact(Path(source_file).read_bytes()))
-        shutil.copymode(source_file, dest_file)
+        os.chmod(dest_file, os.stat(source_file).st_mode & 0o700)
 
     try:
         shutil.copytree(source, dest, ignore=unwanted, copy_function=copy)
@@ -614,6 +614,7 @@ def main(argv: Sequence[str]) -> int:
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         parser.error(f"--out must be a new or empty folder: {out}")
     out.mkdir(parents=True, exist_ok=True)
+    out.chmod(0o700)  # the review quotes the code
     result = Result(args.base, args.head, str(out / "scratch"))
     with stops(signal.SIG_BLOCK):  # so a stop can interrupt the review, but not the cleanup
         try:
