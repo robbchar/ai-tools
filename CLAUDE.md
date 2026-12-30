@@ -57,4 +57,5 @@ bash -n install.sh && bash install.sh --dry-run
 python3 -m json.tool claude/settings.json >/dev/null
 python3 -m py_compile claude/hooks/*.py
 (cd claude/skills/memory-upkeep && python3 -m pytest -q)
+(cd claude/skills/outside-review && python3 -m pytest -q)
 ```

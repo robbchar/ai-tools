@@ -1,0 +1,22 @@
+{
+  "reviewers": {
+    "gemini": {
+      "command": ["agy", "-p", "{prompt}", "--model", "<gemini model>", "--mode", "auto",
+                  "--sandbox", "--no-server", "--add-dir", "{scratch}"],
+      "timeout_minutes": 25,
+      "home_files": { ".gemini/antigravity-unified-session": "" },
+      "dbus_talk": ["org.freedesktop.secrets"],
+      "pass_env": []
+    }
+  },
+  "projects": {
+    "/abs/path/to/main/checkout": {
+      "reviewer": "gemini",
+      "exclude": ["data/**"],
+      "setup": ["yarn install --immutable"],
+      "test_notes": "Run tests with: yarn vitest --run <file>",
+      "ro_binds": ["/abs/path/to/node/install"],
+      "path": ["/abs/path/to/node/install/bin"]
+    }
+  }
+}

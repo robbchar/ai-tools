@@ -99,6 +99,51 @@ The figures are for a PR of about 1,500 changed lines, estimated from timed runs
 
 ---
 
+##### `outside_review.py`
+
+Asks an AI CLI from another vendor to review a change, using the same prompt as the cold pass. It's a script for now: no skill runs it yet. It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems it reports `did_not_run` and sends nothing.
+
+**It's off until you turn it on for a project.** Copy [config.example.json](claude/skills/outside-review/config.example.json) to `~/.config/ai-tools/outside-review.json`, then fill in the model and the project's main checkout. Its worktrees use the same entry. That entry is your OK to send the project's code to that vendor on every run, so first check your employer's rules and the vendor's data-use setting. Then:
+
+```bash
+python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git merge-base origin/main HEAD)" --head HEAD --out /tmp/outside-review
+```
+
+`result.json` in the output folder says what happened, and `review.md` holds the reply:
+
+| Status | Means |
+|---|---|
+| `ran` | the reviewer ran commands and finished its reply |
+| `incomplete` | it replied, but couldn't run commands or was cut off |
+| `did_not_run` | no review; `reason` says why. It never falls back to running without the sandbox |
+| `off` | the project has no entry in your config |
+
+The example's other settings:
+
+| Setting | What it does |
+|---|---|
+| `setup` | commands to run first, such as installing packages. They share 10 minutes; if one fails, the review goes ahead without them |
+| `test_notes` | how to run the tests. It's added to the prompt |
+| `ro_binds`, `path` | extra folders the sandbox can read, and folders to add to its `PATH`. Node installed under your home folder needs both |
+| `timeout_minutes` | how long the CLI gets, not counting setup |
+| `home_files` | files to create in the sandbox's empty home folder. `agy` needs the one shown to find its login |
+
+**What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.tfvars`, `*.pem`, `*.key`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
+
+**What the sandbox allows:** the CLI gets the copy, an empty home folder, a scratch folder, and read-only `/usr` and `ro_binds`. Some things stay exposed:
+
+- **Network.** The CLI needs it, so it can also reach dev servers on your machine and your local network. `setup` commands have it too.
+- **Some desktop services**, such as D-Bus, through Linux's abstract sockets, which come with the network.
+- **Your keyring**, if `dbus_talk` lists `org.freedesktop.secrets`: the CLI can ask for any password saved there, not only its own. Setup commands don't get that access.
+- **`pass_env` values and `ro_binds` folders**, by design. `ro_binds` refuses your home folder itself, but a folder inside it shows its full path, username included.
+- **Basic facts about the machine**, such as the kernel's boot options, which can include a disk ID. Hiding them would stop `agy`'s own sandbox from starting.
+
+Your username, hostname and project path are otherwise hidden, unless your `TMPDIR` is inside your home folder.
+
+`agy --sandbox` is there to block the network for commands the model runs. Check that any other CLI you add does the same.
+
+---
+
 ##### `memory-upkeep`
 
 Keeps Claude Code's auto-memory small, current and lossless: where it lives, what an "update memory" pass does, and the entry shapes. `memory_lint.py` checks a memory folder (load caps, unreachable or duplicate pointers, wrong counts, stray files), and `pr_status.py` prints the live state of the PRs named in `MEMORY.md`'s Active work section.
