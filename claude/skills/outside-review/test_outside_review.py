@@ -400,6 +400,13 @@ case $1 in
   cut-off) prove "$@"; echo "$finding, END OF REVIEW is not the last line"; echo 'P2 app' ;;
   empty) prove "$@"; echo 'some detail' >&2; exit 3 ;;
   error) echo 'Error: quota exceeded' ;;
+  failed) echo 'Error: not logged in'; exit 41 ;;
+  cut-off-failed) prove "$@"; echo "$finding"; exit 41 ;;
+  ok-failed) prove "$@"; printf '%s\nEND OF REVIEW\n' "$finding"; exit 41 ;;
+  denied-failed) printf '%s\nEND OF REVIEW\n' "$finding"; exit 41 ;;
+  partial-hang) prove "$@"; echo "$finding"; sleep NAP ;;
+  done-hang) prove "$@"; printf '%s\nEND OF REVIEW\n' "$finding"; sleep NAP ;;
+  use-git) prove "$@"; git -C /review/repo status >/dev/null; git -C /review/repo log --format=%s; echo 'END OF REVIEW' ;;
   hang) touch /review/scratch/started; mkdir -p ~/cache/ro; touch ~/cache/ro/f; chmod 555 ~/cache/ro
         (sleep NAP &); sleep NAP ;;
   leak) prove "$@"; env > /review/scratch/F1.txt; echo "key $API_KEY, $API_KEY_2"; echo "key $API_KEY" >&2; echo 'END OF REVIEW' ;;
@@ -477,6 +484,33 @@ def test_timeout_did_not_run(source, tmp_path, enable):
     assert result["status"] == "did_not_run" and "minutes" in result["reason"]
     assert (tmp_path / "out/scratch/started").exists()
     assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+@pytest.mark.parametrize("behavior, status, reason", [
+    ("done-hang", "ran", ""),
+    ("partial-hang", "incomplete", "reply was cut off after 0.02 minutes"),
+])
+def test_timeout_keeps_a_reply(source, tmp_path, enable, behavior, status, reason):
+    enable(behavior, timeout_minutes=0.02)
+    result = run_main(source, tmp_path / "out")
+    assert (result["status"], result["reason"]) == (status, reason)
+    assert (tmp_path / "out/review.md").read_text() == "P1 app.py:1 is wrong\n"
+    assert leftovers(tmp_path) == []
+
+
+@needs_sandbox
+@pytest.mark.parametrize("behavior, status", [
+    ("failed", "did_not_run"),
+    ("cut-off-failed", "incomplete"),
+    ("denied-failed", "incomplete"),
+    ("ok-failed", "ran"),
+])
+def test_exit_code_is_reported(source, tmp_path, enable, behavior, status):
+    enable(behavior)
+    result = run_main(source, tmp_path / "out")
+    assert result["status"] == status and "41" in result["reason"]
+    assert (tmp_path / "out/review.md").read_text()
 
 
 @needs_sandbox

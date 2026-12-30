@@ -558,13 +558,16 @@ def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatche
                 (out / name).write_bytes(redact(log.read_bytes()))
         save_scratch(scratch, out / "scratch", redact)
 
-    if timed_out:
-        raise DidNotRun(f"no finished reply after {reviewer.timeout_minutes} minutes")
+    limit = f" after {reviewer.timeout_minutes} minutes" if timed_out else ""
     if not text:
-        raise DidNotRun(f"empty reply (exit {code}); see stderr.txt")
+        raise DidNotRun(f"no reply{limit}" if timed_out else f"empty reply (exit {code}); see stderr.txt")
+    if code and not result.commands_ran and not result.reply_complete:
+        raise DidNotRun(f"the CLI failed (exit {code}); see review.md and stderr.txt")
     problems = [problem for ok, problem in ((result.commands_ran, "couldn't run commands"),
-                                            (result.reply_complete, "reply was cut off")) if not ok]
+                                            (result.reply_complete, f"reply was cut off{limit}")) if not ok]
     result.status = "incomplete" if problems else "ran"
+    if code:
+        problems.append(f"the CLI exited with {code}")
     result.reason = " and ".join(problems)
 
 
