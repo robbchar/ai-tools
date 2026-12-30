@@ -502,7 +502,8 @@ def save_scratch(source: Path, dest: Path, redact: Callable[[bytes], bytes]) -> 
         print("some scratch files couldn't be saved", file=sys.stderr)
 
 
-def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, work: Path, result: Result) -> None:
+def review(project: Project, repo: Path, excludes: Sequence[str], allow_unmatched: Sequence[str], out: Path,
+           work: Path, result: Result) -> None:
     """Copy, sandbox, set up, run and check. Fills in the result, or raises DidNotRun."""
     reviewer, scratch = project.reviewer, work / "scratch"
     if sys.platform != "linux":
@@ -519,6 +520,9 @@ def review(project: Project, repo: Path, excludes: Sequence[str], out: Path, wor
     result.base, result.head = (resolve_commit(repo, c) for c in (result.base, result.head))
     copy = build_copy(repo, result.base, result.head, [*project.exclude, *excludes], work / "repo")
     result.omitted_changed_files, result.unmatched_excludes = copy.omitted_changed_files, copy.unmatched_excludes
+    if typos := [p for p in copy.unmatched_excludes if p not in allow_unmatched]:
+        raise DidNotRun(f"nothing was sent, because these exclusions match no file: {', '.join(typos)}. "
+                        "Correct each one, or repeat it with --allow-unmatched")
 
     def redact(data: bytes) -> bytes:
         for value in sorted(secrets.values(), key=len, reverse=True):
@@ -571,6 +575,8 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--out", type=Path, required=True, help="a new or empty folder for the results")
     parser.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="never send these files")
+    parser.add_argument("--allow-unmatched", action="append", default=[], metavar="PATTERN",
+                        help="go ahead although this exclusion matches no file")
     parser.add_argument("--config", type=Path, default=Path(DEFAULT_CONFIG).expanduser())
     args = parser.parse_args(argv)
     out: Path = args.out.absolute()
@@ -588,7 +594,7 @@ def main(argv: Sequence[str]) -> int:
                 work = Path(tempfile.mkdtemp(prefix="outside-review-"))
                 try:
                     with stops(signal.SIG_UNBLOCK):
-                        review(project, args.repo, args.exclude, out, work, result)
+                        review(project, args.repo, args.exclude, args.allow_unmatched, out, work, result)
                 finally:
                     remove(work)
         except DidNotRun as e:

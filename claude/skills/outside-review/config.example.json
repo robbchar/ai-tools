@@ -12,7 +12,7 @@
   "projects": {
     "/abs/path/to/main/checkout": {
       "reviewer": "gemini",
-      "exclude": ["data/**"],
+      "exclude": [],
       "setup": ["yarn install --immutable"],
       "test_notes": "Run tests with: yarn vitest --run <file>",
       "ro_binds": ["/abs/path/to/node/install"],

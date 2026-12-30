@@ -130,6 +130,8 @@ The example's other settings:
 
 **What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.tfvars`, `*.pem`, `*.key`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
 
+An exclusion that matches no file stops the run before anything is sent, since it may be a typo. Correct it, or, if git just doesn't track that path, repeat the pattern with `--allow-unmatched`. Braces don't work: write `*.{xlsx,db}` as two patterns.
+
 **What the sandbox allows:** the CLI gets the copy, an empty home folder, a scratch folder, and read-only `/usr` and `ro_binds`. Some things stay exposed:
 
 - **Network.** The CLI needs it, so it can also reach dev servers on your machine and your local network. `setup` commands have it too.

@@ -672,7 +672,8 @@ def test_pass_env_value_is_redacted(source, tmp_path, enable, monkeypatch):
 def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
     source.head = source.commit({"private/plan.md": "x", "app.py": "x = 9\n"})
     enable(project={"exclude": ["private/**"], "test_notes": "Run: pytest <file> {scratch}"})
-    result = run_main(source, tmp_path / "out", "--exclude", "secretive", "--exclude", "app.p")
+    result = run_main(source, tmp_path / "out", "--exclude", "secretive", "--exclude", "app.p",
+                      "--allow-unmatched", "secretive", "--allow-unmatched", "app.p")
     prompt = (tmp_path / "out/scratch/prompt.txt").read_text()
     assert result["omitted_changed_files"] == ["private/plan.md"]
     assert result["unmatched_excludes"] == ["secretive", "app.p"]
@@ -680,6 +681,17 @@ def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
     assert "Run: pytest <file> {scratch}" in prompt
     assert re.findall(r"<[a-z -]+>", prompt) == ["<file>"]
     assert "/review/repo" in prompt and "HEAD~1..HEAD" in prompt
+
+
+@needs_sandbox
+@pytest.mark.parametrize("pattern", ["dta/**", "*.{txt,db}"])
+def test_unmatched_exclusion_stops_before_anything_runs(source, tmp_path, enable, pattern):
+    source.head = source.commit({"data/customers.txt": "PRIVATE", "app.py": "x = 9\n"})
+    enable(project={"exclude": [pattern], "setup": ["true"]})
+    result = run_main(source, tmp_path / "out", "--exclude", "typo", "--exclude", "fine", "--allow-unmatched", "fine")
+    assert result["status"] == "did_not_run" and f"{pattern}, typo." in result["reason"]
+    assert result["unmatched_excludes"] == [pattern, "typo", "fine"]
+    assert os.listdir(tmp_path / "out") == ["result.json"]
 
 
 @needs_sandbox
