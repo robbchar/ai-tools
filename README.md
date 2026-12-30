@@ -130,7 +130,7 @@ The example's other settings:
 | `plain_env` | variables to pass that aren't secret, such as a region or `1`. Their values stay in the output, so they can't garble the review |
 | `home_files` | files to create in the sandbox's empty home folder. `agy` needs the one shown to find its login |
 
-**What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.tfvars`, `*.pem`, `*.key`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
+**What the vendor can see:** the prompt, and every tracked file at both commits, not only the changed ones. Left out are `.env*`, `*.env`, `*.tfvars`, `*.tfstate`, `*.tfstate.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.parquet`, `*.csv`, `*.jsonl`, and whatever you add with `exclude` or `--exclude`. A pattern without a slash matches a name at any depth; one with a slash is a path from the repo root. The run stops if a file looks like it holds a key or token, but that check only knows common formats and skips JWTs.
 
 An exclusion that matches no file stops the run before anything is sent, since it may be a typo. Correct it, or, if git just doesn't track that path, repeat the pattern with `--allow-unmatched`. Braces don't work: write `*.{xlsx,db}` as two patterns.
 

@@ -254,10 +254,11 @@ def test_exclude_patterns(source, tmp_path, pattern, dropped):
 
 def test_default_excludes_always_apply(source, tmp_path):
     source.head = source.commit(dict.fromkeys(
-        (".env", "a/.env.local", "a/.env.d/x", "a/DATA.CSV", "t.tfvars", "k.pem", "k.key", "d.parquet", "d.jsonl"), "x"))
+        (".env", "a/.env.local", "a/.env.d/x", "a/prod.env", "a/DATA.CSV", "t.tfvars", "t.tfstate", "t.tfstate.backup",
+         "k.pem", "k.key", "k.p12", "k.pfx", "k.jks", "d.parquet", "d.jsonl"), "x"))
     source.head = source.commit({"app.py": "x = 4\n"})
     dest, copy = copy_of(source, tmp_path)
-    assert tracked(dest, "HEAD") == {"app.py"} and len(copy.omitted_changed_files) == 9
+    assert tracked(dest, "HEAD") == {"app.py"} and len(copy.omitted_changed_files) == 15
 
 
 @pytest.mark.parametrize("pattern", ["/abs", "../x", "a/../b", ":x", ":(top)x", "", "/", "./"])
@@ -337,7 +338,15 @@ def test_find_secret_right_after_an_escape(before):
     assert missed == []
 
 
-@pytest.mark.parametrize("text", ["AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----"])
+@pytest.mark.parametrize("key", ["_authToken", "_auth", "_password"])
+def test_find_secret_in_npmrc(key):
+    assert ov.find_secret(f"registry=https://r.example/\n//r.example/npm/:{key}=a1B2c3D4e5F6==\n".encode()) == "an npm login"
+
+
+@pytest.mark.parametrize("text", [
+    "AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----",
+    "//r.example/:_authToken=${NPM_TOKEN_FOR_CI}", "//r.example/:_authToken=<token>", "self._password = a1B2c3D4e5F6",
+])
 def test_find_secret_allows_lookalikes(text):
     assert ov.find_secret(text.encode()) is None
 
@@ -345,7 +354,7 @@ def test_find_secret_allows_lookalikes(text):
 def test_find_secret_reads_utf_16_and_stays_fast():
     assert ov.find_secret(TOKENS["ghp_"][1].encode("utf-16"))
     start = time.monotonic()
-    assert ov.find_secret(b"sk-" * 40_000) is None
+    assert ov.find_secret(b"sk-" * 40_000) is None and ov.find_secret(b"//a:" * 100_000) is None
     assert time.monotonic() - start < 5
 
 

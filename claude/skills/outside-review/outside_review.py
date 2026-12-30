@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import IO
 
 DEFAULT_CONFIG = "~/.config/ai-tools/outside-review.json"
-DEFAULT_EXCLUDES = (".env*", "*.tfvars", "*.pem", "*.key", "*.parquet", "*.csv", "*.jsonl")
+DEFAULT_EXCLUDES = (".env*", "*.env", "*.tfvars", "*.tfstate", "*.tfstate.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks",
+                    "*.parquet", "*.csv", "*.jsonl")
 # A word boundary, or an escape that ends in a letter or digit: \n, \x3d, \u003d, %3D
 START = rb"(?:\b|(?<=\\[nrtbf])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
 
@@ -39,6 +40,7 @@ SECRETS = {
     "a GitLab token": token(rb"glpat-", rb"[\w-]{20}"),
     "a Slack token": token(rb"xox[abeoprs]-", rb"[\w-]{10}"),
     "an npm token": token(rb"npm_", rb"[A-Za-z0-9]{36}"),
+    "an npm login": rb"//[^\s=]{1,200}:_(?:authToken|auth|password)\s*=\s*[\"']?[A-Za-z0-9+/=_.-]{12}",
     "a Stripe live key": token(rb"[rs]k_live_", rb"[A-Za-z0-9]{20}"),
     "a Google API key": token(rb"AIza", rb"[\w-]{35}"),
     "an Anthropic key": token(rb"sk-ant-", rb"[\w-]{20}"),
