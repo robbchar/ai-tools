@@ -107,7 +107,7 @@ Asks an AI CLI from another vendor to review a change, using the same prompt as 
 /outside-review [PR number | branch | base..head]
 ```
 
-It reports only what that reviewer found, each finding tagged unverified until `/challenge-review` checks it. The skill leaves out the paths that your CLAUDE.md and AGENTS.md put off limits, and reports any exclusion that matched nothing. If a rule there isn't about a path, such as "no file with customer data" or "don't share this code", it sends nothing until you answer for that rule. Finding the rules is the model's job, so put anything that must never leave in the config's `exclude` as well.
+It reports only what that reviewer found, each finding tagged unverified until `/challenge-review` checks it. The skill leaves out the paths that your CLAUDE.md, AGENTS.md and Claude Code `Read` deny rules put off limits. If a rule there isn't about a path, such as "no file with customer data" or "don't share this code", it sends nothing until you answer for that rule. Finding the rules is the model's job, so put anything that must never leave in the config's `exclude` as well.
 
 It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems an enabled project reports `did_not_run` and sends nothing.
 
@@ -127,7 +127,7 @@ python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git
 |---|---|
 | `ran` | the reviewer ran commands and finished its reply |
 | `incomplete` | it replied, but couldn't run commands or was cut off |
-| `did_not_run` | no review; `reason` says why. After a timeout or an empty reply, the code may still have been sent. It never falls back to running without the sandbox |
+| `did_not_run` | no review; `reason` says why. If the CLI had started, the code may still have been sent. It never falls back to running without the sandbox |
 | `off` | the project has no entry in your config |
 
 The example's other settings:
