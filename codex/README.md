@@ -42,16 +42,19 @@ mkdir -p ~/.agents/skills
 for d in "$AI_TOOLS"/codex/skills/*/; do ln -s "${d%/}" ~/.agents/skills/; done
 ```
 
-Start a new Codex session; `/skills` should list all five once each. `git pull`
+Start a new Codex session; `/skills` should list all six once each. `git pull`
 updates both the Claude skills and the wrappers. Install by symlink only: a
 copied wrapper can't find the repo.
 
 **Needs:** `git`, `gh`, and Python 3 with PyYAML for drift-check; Linear's MCP
-server in Codex for Linear tickets in ready-check. Claude Code isn't needed.
+server in Codex for Linear tickets in ready-check. outside-review also needs Linux,
+bubblewrap and a config file (see the [main README](../README.md#outside-review));
+without them it sends nothing and says so. Claude Code isn't needed.
 
 **Permissions:** the skills write to `.git` (scratch worktrees), use the network
 (`gh`, test-review's, the cold pass's and the operations pass's dependency installs) and run tests. Codex's default sandbox
-will ask before these. Choose your own sandbox settings; the wrappers don't
+will ask before these. outside-review asks to run outside that sandbox, because it
+starts its own. Choose your own sandbox settings; the wrappers don't
 change them.
 
 ## Not yet verified in Codex
@@ -62,6 +65,8 @@ them, confirm in a real session:
 - `spawn_agent` accepts `reasoning_effort` (`medium`, `xhigh`) for your model.
   If it doesn't, full-review runs the code review at the default and says so.
 - `$review-agent` loads when a subagent's message names it.
+- outside-review's script runs to the end when started outside Codex's sandbox, and
+  Codex waits for it (up to about 35 minutes).
 - ready-check's Codex model mapping, which is still empty.
 
 ## Keeping them in sync

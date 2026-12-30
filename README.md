@@ -77,7 +77,7 @@ Opens a terminal at the directory Claude is working in: a band above the prompt 
 
 Personal skills for Claude Code. Install one by copying or symlinking its folder into `~/.claude/skills/`; it then runs as `/<name>`. To run them from Codex, see [codex/README.md](codex/README.md).
 
-A full review is `/code-review`, `/test-review`, `/drift-check` and a cold pass, then `/challenge-review` over what they found. `/full-review` runs that flow in one command.
+A full review is `/code-review`, `/test-review`, `/drift-check` and a cold pass, then `/challenge-review` over what they found. A `deep` one can add `/outside-review`, a reviewer from another vendor. `/full-review` runs that flow in one command.
 
 ---
 
@@ -93,17 +93,29 @@ Runs the review flow in one command: the finders in parallel (`/test-review`, `/
 |---|---|---|
 | `quick` | a small, obvious change: `/code-review` (medium), then the audit | ~200–250k tokens, ~15–20 min |
 | `standard` (default) | anything complex: `/code-review` at xhigh, `/test-review`, the cold pass, and `/drift-check` when the diff removes or renames something or touches workflows | ~500–600k tokens, ~30–35 min |
-| `deep` | auth, permissions, money, infrastructure, service endpoints and jobs, or removals: also `/drift-check` every time and the four focus passes | ~1M+ tokens, ~35–45 min |
+| `deep` | auth, permissions, money, infrastructure, service endpoints and jobs, or removals: also `/drift-check` every time, the four focus passes, and `/outside-review` if you've turned it on for the project | ~1M+ tokens, ~35–45 min |
 
-The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens, and the operations pass 110–155k. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
+The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens, and the operations pass 110–155k. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check. The outside reviewer isn't in these figures: at the example's settings it can take up to 35 minutes, so it may be the slowest.
 
 ---
 
-##### `outside_review.py`
+##### `outside-review`
 
-Asks an AI CLI from another vendor to review a change, using the same prompt as the cold pass. It's a script for now: no skill runs it yet. It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems it reports `did_not_run` and sends nothing.
+Asks an AI CLI from another vendor to review a change, using the same prompt as the cold pass. `/full-review deep` runs it with the other finders, or run it alone:
 
-**It's off until you turn it on for a project.** Copy [config.example.json](claude/skills/outside-review/config.example.json) to `~/.config/ai-tools/outside-review.json`, then fill in the model and the project's main checkout. Its worktrees use the same entry. That entry is your OK to send the project's code to that vendor on every run, so first check your employer's rules and the vendor's data-use setting. Then:
+```
+/outside-review [PR number | branch | base..head]
+```
+
+It reports only what that reviewer found, each finding tagged unverified until `/challenge-review` checks it. The skill leaves out the paths that your CLAUDE.md, AGENTS.md and Claude Code `Read` deny rules put off limits. If a rule there isn't about a path, such as "no file with customer data" or "don't share this code", it sends nothing until you answer for that rule. Finding the rules is the model's job, so put anything that must never leave in the config's `exclude` as well.
+
+It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems an enabled project reports `did_not_run` and sends nothing.
+
+**Is it worth keeping?** A `deep` report has a line, "Only the outside reviewer found: …". If five in a row say "none", not counting incomplete runs, turn it off by removing the project's entry.
+
+**It's off until you turn it on for a project.** Copy [config.example.json](claude/skills/outside-review/config.example.json) to `~/.config/ai-tools/outside-review.json`, then fill in the model and the project's main checkout. Its worktrees use the same entry. That entry is your OK to send the project's code to that vendor on every run, so first check your employer's rules and the vendor's data-use setting.
+
+The skill runs `outside_review.py`, which you can also run by hand. It doesn't read CLAUDE.md, so pass those paths with `--exclude`:
 
 ```bash
 python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git merge-base origin/main HEAD)" --head HEAD --out /tmp/outside-review
@@ -115,7 +127,7 @@ python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git
 |---|---|
 | `ran` | the reviewer ran commands and finished its reply |
 | `incomplete` | it replied, but couldn't run commands or was cut off |
-| `did_not_run` | no review; `reason` says why. It never falls back to running without the sandbox |
+| `did_not_run` | no review; `reason` says why. If the CLI had started, the code may still have been sent. It never falls back to running without the sandbox |
 | `off` | the project has no entry in your config |
 
 The example's other settings:
