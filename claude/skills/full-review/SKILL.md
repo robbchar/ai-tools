@@ -50,7 +50,7 @@ The sibling skills live next to this one: `<this skill's folder>/../<name>/SKILL
    - **Fix list**, grouped by level, P1 first: the surviving findings this change should fix, each at the P level `/challenge-review` gave it. Within a level, rank by what the author should do first: move an item up when later work builds on it or it blocks the merge. An item never changes level; when a lower one must land first, say so on the higher item. Each item: `P<n>` · Blocking or Non-blocking · finding IDs · the fix · one clause on why it sits at that rank. Mark an *unverified* P3 "decide" rather than "fix".
    - **Not this change's to fix**, after the list: findings that belong to another PR in the stack, gaps older than the change (a spin-off ticket), and findings that no longer apply. Each says where it goes, or why it dropped.
 
-   Save the report as `report.md` in the run folder, and leave that folder for the fixes. Then remove the read-only checkout and the cold pass's worktree and scratch directory (`git worktree remove --force`, since installs leave files behind). Fix, post or push nothing until the user picks from the list.
+   Save the report as `report.md` in the run folder, and leave that folder for the fixes. Copy each finder's `report.md` and the repros it cites into a folder of its own there, such as `cold/`, and point `notes.md` at the copies, because the fixes need them. Then remove the read-only checkout and the cold pass's worktree and scratch directory (`git worktree remove --force`, since installs leave files behind). Fix, post or push nothing until the user picks from the list.
 
 ## Common mistakes
 

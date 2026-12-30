@@ -41,7 +41,7 @@ A single review pass reports what it noticed first and rates findings by argumen
 
    **Hand over the repros.** The auditor can't read a finder's scratch directory. Read each repro file yourself first. Copy it into the auditor's scratch directory as `<entry ID>-<name>`, with any path to the finder's own folders changed to the cold tree or the auditor's scratch directory, and any relative commit (`HEAD~1`) changed to the commit it stood for. Copy it only if it then touches nothing but the code under review and inputs it generated, and copy those inputs too; otherwise leave it out and say in that entry that no repro was supplied. One that edits files, installs anything or needs dependencies runs against a copy of the code in the auditor's scratch directory, never the cold tree.
 6. **Reconcile.** For every entry the auditor moved (refuted, re-rated, revived, fix rejected, or new), check it yourself at the reviewed commit and cite `file:line` before accepting. Auditors are confidently wrong too. Where you disagree with the auditor, keep your ruling and note the dissent.
-7. **Report**, then remove the worktrees this skill made and the `operations` scratch directory (`git worktree remove --force`, since installs leave files behind). Leave a checkout that `/full-review` supplied to it. Post or fix nothing until the user picks the items.
+7. **Report**. Copy the replies and repros of the focus passes next to `findings.md`, because the fixes need them. Then remove the worktrees this skill made and the `operations` scratch directory (`git worktree remove --force`, since installs leave files behind). Leave a checkout that `/full-review` supplied to it. Post or fix nothing until the user picks the items.
 
 ## Report
 
