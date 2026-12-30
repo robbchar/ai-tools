@@ -310,23 +310,31 @@ def test_changed_submodule_is_reported(source, tmp_path):
 
 
 TOKENS = {  # joined here so this file holds no token itself
-    "private key": "-----BEGIN RSA " + "PRIVATE KEY-----",
-    "AWS": "AKIA" + "Q7RSTUVWXYZ23456",
-    "GitHub": "ghp_" + "a1B2" * 9,
-    "GitHub fine-grained": "github_pat_" + "a1B2" * 12,
-    "GitLab": "glpat-" + "a1B2" * 5,
-    "Slack": "xoxb-" + "1234567890-abcdef",
-    "npm": "npm_" + "a1B2" * 9,
-    "Stripe": "sk_live_" + "a1B2" * 6,
-    "Google": "AIza" + "a1B2c" * 7,
-    "Anthropic": "sk-ant-" + "a1B2" * 6,
-    "OpenAI": "sk-proj-" + "a1B2" * 6,
+    "RSA key": ("a private key", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+    "PKCS#8 key": ("a private key", "-----BEGIN " + "PRIVATE KEY-----"),
+    **{prefix: ("an AWS access key", prefix + "Q7RSTUVWXYZ23456") for prefix in ("AKIA", "ASIA")},
+    **{prefix: ("a GitHub token", prefix + "a1B2" * 9) for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")},
+    "github_pat_": ("a GitHub token", "github_pat_" + "a1B2" * 12),
+    "glpat-": ("a GitLab token", "glpat-" + "a1_-" * 5),
+    **{f"xox{c}-": ("a Slack token", f"xox{c}-" + "1234567890-abcdef") for c in "abeoprs"},
+    "npm_": ("an npm token", "npm_" + "a1B2" * 9),
+    **{prefix: ("a Stripe live key", prefix + "a1B2" * 6) for prefix in ("sk_live_", "rk_live_")},
+    "AIza": ("a Google API key", "AIza" + "a1B2c" * 7),
+    "sk-ant-": ("an Anthropic key", "sk-ant-" + "a1B2" * 6),
+    **{prefix: ("an OpenAI key", prefix + "a1B2" * 6) for prefix in ("sk-", "sk-proj-", "sk-svcacct-")},
 }
 
 
-@pytest.mark.parametrize("kind", TOKENS)
-def test_find_secret(kind):
-    assert ov.find_secret(f"key = '{TOKENS[kind]}'\n".encode())
+@pytest.mark.parametrize("name", TOKENS)
+def test_find_secret(name):
+    kind, token = TOKENS[name]
+    assert ov.find_secret(f"key = '{token}'\n".encode()) == kind
+
+
+@pytest.mark.parametrize("before", [r"\n", r"\t", "%3D", r"\u003d", r"\x3d", "A\0"])
+def test_find_secret_right_after_an_escape(before):
+    missed = [name for name, (kind, token) in TOKENS.items() if ov.find_secret(f"{before}{token}".encode()) != kind]
+    assert missed == []
 
 
 @pytest.mark.parametrize("text", ["AKIA" + "IOSFODNN7EXAMPLE", "sk-learn", "task-anthropic", "-----BEGIN CERTIFICATE-----"])
@@ -335,7 +343,7 @@ def test_find_secret_allows_lookalikes(text):
 
 
 def test_find_secret_reads_utf_16_and_stays_fast():
-    assert ov.find_secret(TOKENS["GitHub"].encode("utf-16"))
+    assert ov.find_secret(TOKENS["ghp_"][1].encode("utf-16"))
     start = time.monotonic()
     assert ov.find_secret(b"sk-" * 40_000) is None
     assert time.monotonic() - start < 5
@@ -343,7 +351,7 @@ def test_find_secret_reads_utf_16_and_stays_fast():
 
 @pytest.mark.parametrize("where", ["base", "head"])
 def test_secret_in_either_commit_stops(source, tmp_path, where):
-    token = TOKENS["GitHub"]
+    token = TOKENS["ghp_"][1]
     source.base = source.commit({"conf.py": token if where == "base" else "clean"})
     source.head = source.commit({"conf.py": token if where == "head" else "clean"})
     with pytest.raises(ov.DidNotRun) as stop:
@@ -676,7 +684,7 @@ def test_prompt_has_no_placeholders_or_excluded_names(source, tmp_path, enable):
 
 @needs_sandbox
 def test_secret_in_test_notes_stops(source, tmp_path, enable):
-    enable(project={"test_notes": f"use {TOKENS['npm']}"})
+    enable(project={"test_notes": f"use {TOKENS['npm_'][1]}"})
     result = run_main(source, tmp_path / "out")
     assert result["status"] == "did_not_run" and "test_notes" in result["reason"]
     assert not (tmp_path / "out/scratch/prompt.txt").exists()
@@ -761,7 +769,7 @@ def test_missing_git_did_not_run(source, tmp_path, enable, monkeypatch):
 @needs_sandbox
 def test_undecodable_file_name_is_reported(source, tmp_path, enable):
     enable()
-    (source.path / os.fsdecode(b"bad\xff.txt")).write_text(TOKENS["npm"])
+    (source.path / os.fsdecode(b"bad\xff.txt")).write_text(TOKENS["npm_"][1])
     source.head = source.commit({})
     run = script(source, tmp_path / "out", PYTHONUTF8="1")
     output, errors = run.communicate(timeout=30)

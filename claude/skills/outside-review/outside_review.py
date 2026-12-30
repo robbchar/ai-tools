@@ -23,17 +23,26 @@ from typing import IO
 
 DEFAULT_CONFIG = "~/.config/ai-tools/outside-review.json"
 DEFAULT_EXCLUDES = (".env*", "*.tfvars", "*.pem", "*.key", "*.parquet", "*.csv", "*.jsonl")
+# A word boundary, or an escape that ends in a letter or digit: \n, \x3d, \u003d, %3D
+START = rb"(?:\b|(?<=\\[nrtbf])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
+
+
+def token(prefix: bytes, rest: bytes) -> bytes:
+    """A pattern for a token. Looking ahead for the prefix first keeps START's lookbehinds from slowing the search."""
+    return rb"(?=%s)%s(?:%s)%s" % (prefix, START, prefix, rest)
+
+
 SECRETS = {
     "a private key": rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY",
-    "an AWS access key": rb"\b(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}\b",
-    "a GitHub token": rb"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40})",
-    "a GitLab token": rb"\bglpat-[\w-]{20}",
-    "a Slack token": rb"\bxox[abeoprs]-[\w-]{10}",
-    "an npm token": rb"\bnpm_[A-Za-z0-9]{36}",
-    "a Stripe live key": rb"\b[rs]k_live_[A-Za-z0-9]{20}",
-    "a Google API key": rb"\bAIza[\w-]{35}",
-    "an Anthropic key": rb"\bsk-ant-[\w-]{20}",
-    "an OpenAI key": rb"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}",
+    "an AWS access key": token(rb"AKIA|ASIA", rb"(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}\b"),
+    "a GitHub token": token(rb"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}", b""),
+    "a GitLab token": token(rb"glpat-", rb"[\w-]{20}"),
+    "a Slack token": token(rb"xox[abeoprs]-", rb"[\w-]{10}"),
+    "an npm token": token(rb"npm_", rb"[A-Za-z0-9]{36}"),
+    "a Stripe live key": token(rb"[rs]k_live_", rb"[A-Za-z0-9]{20}"),
+    "a Google API key": token(rb"AIza", rb"[\w-]{35}"),
+    "an Anthropic key": token(rb"sk-ant-", rb"[\w-]{20}"),
+    "an OpenAI key": token(rb"sk-", rb"(?:proj-|svcacct-)?[A-Za-z0-9_-]{0,200}?[A-Za-z0-9]{20}"),
 }
 COLD_PROMPT = Path(__file__).resolve().parent.parent / "full-review/cold-prompt.md"
 SETUP_MINUTES = 10
@@ -229,8 +238,8 @@ def resolve_commit(repo: Path, name: str) -> str:
 
 def find_secret(data: bytes) -> str | None:
     """The kind of secret in the data. Never the match itself."""
-    data = data.replace(b"\0", b"")  # so UTF-16 text is searched too
-    return next((kind for kind, pattern in SECRETS.items() if re.search(pattern, data)), None)
+    views = {data, data.replace(b"\0", b"")}  # without NULs, UTF-16 text is searched too
+    return next((kind for kind, pattern in SECRETS.items() if any(re.search(pattern, v) for v in views)), None)
 
 
 def build_copy(repo: Path, base: str, head: str, patterns: Sequence[str], dest: Path) -> Copy:
