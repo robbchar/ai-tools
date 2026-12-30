@@ -95,7 +95,7 @@ Runs the review flow in one command: the finders in parallel (`/test-review`, `/
 | `standard` (default) | anything complex: `/code-review` at xhigh, `/test-review`, the cold pass, and `/drift-check` when the diff removes or renames something or touches workflows | ~500–600k tokens, ~30–35 min |
 | `deep` | auth, permissions, money, infrastructure, service endpoints and jobs, or removals: also `/drift-check` every time, the four focus passes, and `/outside-review` if you've turned it on for the project | ~1M+ tokens, ~35–45 min |
 
-The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens, and the operations pass 110–155k. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check.
+The figures are for a PR of about 1,500 changed lines, estimated from timed runs of each part rather than an end-to-end run; a small PR takes roughly half as long. The cold pass is about 115–130k of the tokens, and the operations pass 110–155k. The finders run in parallel, so a level takes about as long as its slowest finder plus the audit, which grows with the number of findings it has to check. The outside reviewer isn't in these figures: at the example's settings it can take up to 35 minutes, so it may be the slowest.
 
 ---
 
@@ -107,11 +107,11 @@ Asks an AI CLI from another vendor to review a change, using the same prompt as 
 /outside-review [PR number | branch | base..head]
 ```
 
-It reports only what that reviewer found, each finding tagged unverified until `/challenge-review` checks it. The files your CLAUDE.md and AGENTS.md put off limits are never sent. If a rule there covers a kind of content instead of a path, such as "any file with customer data", it sends nothing until you say that your config's exclusions cover it.
+It reports only what that reviewer found, each finding tagged unverified until `/challenge-review` checks it. The skill leaves out the paths that your CLAUDE.md and AGENTS.md put off limits, and reports any exclusion that matched nothing. If a rule there isn't about a path, such as "no file with customer data" or "don't share this code", it sends nothing until you answer for that rule. Finding the rules is the model's job, so put anything that must never leave in the config's `exclude` as well.
 
-It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems it reports `did_not_run` and sends nothing.
+It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap); on other systems an enabled project reports `did_not_run` and sends nothing.
 
-**Is it worth keeping?** A `deep` report has a line, "Only the outside reviewer found: …". If five reports in a row say "none", turn it off by removing the project's entry.
+**Is it worth keeping?** A `deep` report has a line, "Only the outside reviewer found: …". If five in a row say "none", not counting incomplete runs, turn it off by removing the project's entry.
 
 **It's off until you turn it on for a project.** Copy [config.example.json](claude/skills/outside-review/config.example.json) to `~/.config/ai-tools/outside-review.json`, then fill in the model and the project's main checkout. Its worktrees use the same entry. That entry is your OK to send the project's code to that vendor on every run, so first check your employer's rules and the vendor's data-use setting.
 
@@ -127,7 +127,7 @@ python3 ~/.claude/skills/outside-review/outside_review.py --repo . --base "$(git
 |---|---|
 | `ran` | the reviewer ran commands and finished its reply |
 | `incomplete` | it replied, but couldn't run commands or was cut off |
-| `did_not_run` | no review; `reason` says why. It never falls back to running without the sandbox |
+| `did_not_run` | no review; `reason` says why. After a timeout or an empty reply, the code may still have been sent. It never falls back to running without the sandbox |
 | `off` | the project has no entry in your config |
 
 The example's other settings:

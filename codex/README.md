@@ -49,7 +49,7 @@ copied wrapper can't find the repo.
 **Needs:** `git`, `gh`, and Python 3 with PyYAML for drift-check; Linear's MCP
 server in Codex for Linear tickets in ready-check. outside-review also needs Linux,
 bubblewrap and a config file (see the [main README](../README.md#outside-review));
-without them it reports that it didn't run. Claude Code isn't needed.
+without them it sends nothing and says so. Claude Code isn't needed.
 
 **Permissions:** the skills write to `.git` (scratch worktrees), use the network
 (`gh`, test-review's, the cold pass's and the operations pass's dependency installs) and run tests. Codex's default sandbox
